@@ -14,10 +14,11 @@ const URL_=(src.match(/SUPA_URL\s*=\s*"([^"]+)"/)||[])[1];
 const KEY=(src.match(/SUPA_KEY\s*=\s*"([^"]+)"/)||[])[1];
 if(!URL_||!KEY){console.error("Impossible de lire SUPA_URL / SUPA_KEY dans src/supabase.js");process.exit(1);}
 
-// toutes les tables utilisées par l'appli (relevées dans le code le 28/10/2026) ; une table absente est signalée, pas bloquante
+// toutes les tables utilisées par l'appli (relevées dans le code le 28/10/2026, « non_conformites » ajoutée le 21/12/2026) ; une table absente est signalée, pas bloquante.
+// Toute nouvelle table de l'appli doit être ajoutée ici, sinon elle n'est pas sauvegardée.
 const TABLES=["fiches","fiche_valeurs","fiche_photos","fiche_historique","fiches_chantier","fiches_chantier_valeurs","fiches_chantier_photos","clients","techniciens","categories_photos",
   "parametres_app","stock_articles","stock_mouvements","stock_codes","rail_stock","demandes_materiel","suivi_pieces","suivi_devis","suivi_rdv","suivi_prospects","calendriers",
-  "carnet_contacts","commandes_fournisseurs","fournisseurs_commandes","commandes_modeles"];
+  "carnet_contacts","commandes_fournisseurs","fournisseurs_commandes","commandes_modeles","non_conformites"];
 
 const args=process.argv.slice(2);
 const option=nom=>{const i=args.indexOf(nom);return i>=0?args[i+1]:null;};
