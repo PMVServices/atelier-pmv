@@ -11,7 +11,7 @@ import {cleEtapeNr} from "./etapeNr";
 export const INTERTITRES_TRAME=(()=>{
   const t={
     // Entrée
-    depose_nos_soins:"Dépose et enlèvement",sur_variateur:"Installation et délai",marque_moteur:"Moteur",marque_pompe:"Pompe",marque_reducteur:"Réducteur",devis_necessaire:"Devis et rapport",
+    depose_nos_soins:"Dépose et enlèvement",sur_variateur:"Installation et délai",lignage:"Installation et délai",sans_moteur:"Moteur",marque_moteur:"Moteur",marque_pompe:"Pompe",marque_reducteur:"Réducteur",devis_necessaire:"Devis et rapport",
     // Infos électriques
     isol_masse:"Isolements",adx_resultat:"Mesure ADX",adx_resultat_var:"Mesure ADX",adx_resultat_novar:"Mesure ADX",plaque_bornes_etat:"Plaque à bornes",sonde_presence:"Sonde",
     // Rotation avant démontage

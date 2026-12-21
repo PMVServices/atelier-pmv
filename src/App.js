@@ -26,11 +26,12 @@ import VueDossiers from "./Dossiers";
 import {useAlertesDossiers, phraseAvant as phraseAvantCommande} from "./dossiersCommandes";
 import {PanneauResumeCommercial, verifierResumeCommercial} from "./ResumeCommercial";
 import {LectureCtx, PersonneCtx, EcranCode, EcranChargement, EcranQui, EcranPremierDemarrage, EcranConnexionAppareil, MenuPersonne, PageAcces, PROFILS, lirePersonnes, ecrirePersonnes, nomComplet, nomCourt, CLE_SESSION, CLE_DERNIERE, CLE_PIN} from "./Acces";
-import {DEPART_ATELIER_DEFAUT, MATERIEL_CONTROLE_DEFAUT, naturePompe, POMPE_DESCRIPTIF_DEFAUT, estPompeDip, garnitureAbsente, DIP_DESCRIPTIF_DEFAUT, DIP_POMPE_TEXTE_DEFAUT, dipConclusionDefaut} from "./rapportModele";
+import {departAtelierDefaut, materielControleDefaut, MATERIEL_CONTROLE_DEFAUT, naturePompe,descriptifPompeDefaut, estPompeDip, garnitureAbsente, DIP_DESCRIPTIF_DEFAUT, DIP_POMPE_TEXTE_DEFAUT, dipConclusionDefaut} from "./rapportModele";
 import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerPhotosDeFiche, ConfirmerSuppressionPhoto, avecSouris, SourcesPhoto} from "./Photos";
 import {COULEUR_CHANTIER, ListeChantier, CaseEntretienAtelier, normaliserDE, htmlChantier, STATUTS_MATERIEL, lireMateriel} from "./Chantier";
 import {CHAMPS_CHEMINEE, ETAPES_CHEMINEE} from "./Cheminee";
 import {ETAPE_QUALITE, champsQualite} from "./controleQualite";
+import {champsAvecDemandes, declarerFichePompe, adapterSansMoteur, estSansMoteur, ETAPES_MOTEUR, etapeDeFin, dateFinHistorique, categoriesDuType, CATEGORIES_DEMANDEES} from "./demandesFiche";
 import {champsHpEtuvage} from "./etuvage";
 import {TYPE_CHEMINEE, prefixeNumero, normaliserNumero} from "./railClients";
 import PageStockRail, {synchroniserIsolateursRail, supprimerMouvementsRailFiche, chargerClientsRail} from "./Rail";
@@ -193,7 +194,7 @@ const PETIT_MOTEUR_KW=4;
 const NE_SAIT_PAS="Ne sais pas encore";
 const CHOIX_OUI_NON_NS=["Oui","Non",NE_SAIT_PAS];
 const CHAMPS_IDENTITE_COMMUN=["client","marque_moteur","puissance","puissance__unite","vitesse","type_moteur","numero_serie","fixation","tension","materiel_lieu"];
-const CHAMPS_IDENTITE_POMPE=["marque_pompe","modele_pompe","numero_serie_pompe","debit_nominal","pression_nominale","type_fluide","temperature_fluide"];
+const CHAMPS_IDENTITE_POMPE=["sans_moteur","marque_pompe","modele_pompe","numero_serie_pompe","debit_nominal","pression_nominale","type_fluide","temperature_fluide"];
 const CHAMPS_IDENTITE_AUTRE=["type_materiel_libre"];
 const CHAMPS_IDENTITE_REDUCTEUR=["marque_reducteur","numero_serie_reducteur","modele_reducteur","type_reducteur","vitesse_sortie","rapport_reduction"];
 function champsIdentitePour(typeMateriel){
@@ -787,7 +788,7 @@ function photoRequiseOk(c,v,photos){
   if(v[c.id]==="impossible")return String(v[c.id+"__just"]||"").trim().length>0;
   return (photos||[]).some(p=>categorieDuChamp(c,p));
 }
-function etapeOk(nom,v,nr,cs,photos){
+function etapeOk(nom,v,nr,cs,photos,dejaValidee){
   if(nr)return String(v[cleNrJust(nom)]||"").trim()!=="";   // étape non réalisable : justification obligatoire
   const liste=(cs||CHAMPS)[nom]||[];
   const sp=sousParties(nom,liste,v,c=>champVisible(c,v)); // sous-parties « non réalisables » (sousParties.js)
@@ -795,6 +796,7 @@ function etapeOk(nom,v,nr,cs,photos){
   for(const c of liste){
     if(!champVisible(c,v))continue;
     if(sp.nrIds.has(c.id))continue;
+    if(dejaValidee&&c.pasSiValidee)continue; // étape validée avant l'ajout de cette obligation : on peut toujours la modifier
     if(c.type==="photo_requise"){if(c.required&&!photoRequiseOk(c,v,photos))return false;continue;}
     if(estRequis(c,v)&&!v[c.id])return false;
     if(c.orRequiredWith&&!v[c.id]&&!v[c.orRequiredWith])return false;
@@ -836,6 +838,12 @@ function urgenceInfo(v,statut){
   return{id:"ok",label:"À faire",color:"#22863A",bg:"#F0FFF4",echeance:echStr,texte,phase:a.phase,jours:j};
 }
 function fmt(iso){if(!iso)return "—";return new Date(iso).toLocaleDateString("fr-FR");}
+// ajoute les catégories demandées par le code (avant « Divers ») quand la table categories_photos ne les a pas
+function avecCategoriesDemandees(liste){
+  const manque=CATEGORIES_DEMANDEES.filter(n=>!liste.some(c=>c.nom===n)).map(n=>({nom:n,slug:slugCat(n)}));
+  const i=liste.findIndex(c=>c.nom==="Divers");
+  return i<0?[...liste,...manque]:[...liste.slice(0,i),...manque,...liste.slice(i)];
+}
 function slugCat(s){return s.toLowerCase().replace(/['\s]/g,"_").replace(/é|è|ê/g,"e").replace(/à|â/g,"a").replace(/[^a-z0-9_]/g,"");}
 function slug(s){return (s||"").replace(/\s+/g,"_").replace(/[^a-zA-Z0-9_\-]/g,"").substring(0,30);}
 function deSlug(de){return (de||"").replace(/-/g,"");}
@@ -1363,7 +1371,7 @@ const commentaire=cc=>(cc.type==="text"&&!!cc.dictee)||cc.type==="textarea";
 // « placer(c) » reçoit un champ ; « vide() » complète la ligne en cours avec des cases vides.
 // sp (facultatif) : sous-parties de l'étape (sousParties.js) ; sp.actif = la case « Cette partie n'est pas réalisable » est proposée (pas à l'étape 1)
 function trameFiche(champs,v,cols,rendre,sp){
-  const cases=[];let col=0;const vus=new Set();let dernierTitre=false;
+  const cases=[];let col=0;const vus=new Set();let dernierTitre=false,interCourant="";
   const vide=()=>{if(col===0)return;while(col<cols){cases.push(<div key={"vide-"+cases.length} aria-hidden="true"/>);col++;}col=0;};
   const placer=m=>{
     if(pleineLigne(m)){vide();cases.push(<div key={m.id} style={{gridColumn:"1 / -1",minWidth:0,maxWidth:m.type==="titre"||commentaire(m)?undefined:1000}}>{rendre(m)}</div>);col=0;}
@@ -1379,7 +1387,9 @@ function trameFiche(champs,v,cols,rendre,sp){
     const sec=sp&&sp.actif?sp.parDebut[c.id]:null;
     const inter=INTERTITRES_TRAME[c.id];
     // intertitre : mêmes règles qu'avant (sp.parDebut les reprend : pas d'intertitre en tête d'étape ni juste après un champ « titre »)
-    if(sp&&sp.actif?(sec&&!sec.estTitre):(inter&&!dernierTitre&&cases.length>0)){vide();cases.push(<p key={"it-"+c.id} style={{gridColumn:"1 / -1",fontSize:13,fontWeight:700,color:"#1B4F8A",margin:"14px 0 8px",paddingBottom:4,borderBottom:"1px solid #E2E6EA"}}>{inter}</p>);}
+    // le même intertitre n'est pas répété (ex. « Moteur » porté par la case « sans moteur » puis par la marque)
+    const repete=!(sp&&sp.actif)&&inter===interCourant;if(inter&&!dernierTitre&&cases.length>0)interCourant=inter;
+    if(sp&&sp.actif?(sec&&!sec.estTitre):(inter&&!repete&&!dernierTitre&&cases.length>0)){vide();cases.push(<p key={"it-"+c.id} style={{gridColumn:"1 / -1",fontSize:13,fontWeight:700,color:"#1B4F8A",margin:"14px 0 8px",paddingBottom:4,borderBottom:"1px solid #E2E6EA"}}>{inter}</p>);}
     if(sec&&!sec.estTitre)controle(sec);
     dernierTitre=c.type==="titre";
     const aPlacer=sp&&sp.actif?membres.filter(m=>!sp.nrIds.has(m.id)):membres; // les champs d'une sous-partie non réalisable ne sont pas affichés
@@ -1439,7 +1449,7 @@ function BlocNonRealisable({nom,v,nr,onNR,onChange}){
 function SectionEtape({nom,idx,total,actif,pret,validees,v,nr,onChange,onNR,onPageDeGarde,onValider,onSauvegarder,onEnregistrerEtape,onAutoSaveChamp,sessionTech,techs,clients,onAddClient,saving,ficheId,cheminBase,categories,photos,onPhotoAdded,onPhotoRemoved,champsSource}){
   // Les étapes se remplissent dans n'importe quel ordre une fois l'Entrée validée (deux techniciens peuvent travailler chacun sur la sienne) : seules celles d'après l'Entrée restent verrouillées tant qu'elle ne l'est pas.
   // « pret » : les valeurs de la fiche sont chargées (sinon la liste des étapes n'est pas encore la bonne et l'étape à faire n'est pas encore connue)
-  const [ouvert,setOuvert]=useState(false);const [deplie,setDeplie]=useState(idx===actif&&pret!==false);const estAct=idx===actif,estVal=validees.includes(idx),estLock=idx>0&&!(validees.includes(0)||actif>0);const cs2=champsSource||CHAMPS;const ok=etapeOk(nom,v,nr,cs2,photos);const techEtape=(cs2[nom]||[]).filter(c=>c.type==="technicien").map(c=>v[c.id]||"—")[0]||"—";const nbPhotos=photos.filter(p=>p.etape===nom).length;
+  const [ouvert,setOuvert]=useState(false);const [deplie,setDeplie]=useState(idx===actif&&pret!==false);const estAct=idx===actif,estVal=validees.includes(idx),estLock=idx>0&&!(validees.includes(0)||actif>0);const cs2=champsSource||CHAMPS;const ok=etapeOk(nom,v,nr,cs2,photos,estVal);const techEtape=(cs2[nom]||[]).filter(c=>c.type==="technicien").map(c=>v[c.id]||"—")[0]||"—";const nbPhotos=photos.filter(p=>p.etape===nom).length;
   useEffect(()=>{if(idx===actif&&pret!==false)setDeplie(true);},[actif,idx,pret]); // l'étape qui devient la première à faire s'ouvre toute seule
   function resume(){if(v[cleNr(nom)]==="Oui")return "Non réalisable — "+(v[cleNrJust(nom)]||"justification manquante");return(cs2[nom]||[]).filter(c=>c.type!=="technicien"&&champVisible(c,v)&&v[c.id]).slice(0,3).map(c=>`${c.label}: ${v[c.id]}${(c.unitesChoix&&v[c.id+"__unite"])||c.unite?" "+((c.unitesChoix&&v[c.id+"__unite"])||c.unite):""}`).join(" · ");}
   const champsEtape=<RenduChamps nom={nom} v={v} onChange={onChange} techs={techs} clients={clients} onAddClient={onAddClient} ficheId={ficheId} cheminBase={cheminBase} categories={categories} photos={photos} onPhotoAdded={onPhotoAdded} onPhotoRemoved={onPhotoRemoved} champsSource={cs2} sousPartiesNR={idx>0}/>;
@@ -2631,7 +2641,7 @@ function FicheItem({f,onOpen,onApercu,onDelete,onStatutChange,categories,onDupli
         <div style={{fontSize:12,fontWeight:600,color:"#22863A",marginBottom:8}}>📷 Ajouter une photo{avecSouris()&&<span style={{fontWeight:400,color:"#6B7280"}}> — ou glissez-déposez la photo ici (après avoir choisi la catégorie)</span>}</div>
         <select value={catPhoto} onChange={e=>setCatPhoto(e.target.value)} style={{...S.sel,marginBottom:8,fontSize:12}}>
           <option value="">— Choisir une catégorie</option>
-          {(categories||[]).map(c=><option key={c.nom} value={c.nom}>{c.nom}</option>)}
+          {categoriesDuType(categories,f.type_materiel||"Moteur").map(c=><option key={c.nom} value={c.nom}>{c.nom}</option>)}
         </select>
         {catPhoto&&<div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"flex-start"}}>
           <SourcesPhoto occupe={uploadEnCours} onFichiers={deposerPhotos} styleBouton={S.p2}/>
@@ -2827,6 +2837,8 @@ const RAPPORT_SECTIONS_POMPE=[
   {key:"apres",label:"Niveau global de vibration après entretien (moteur seul, moteur + pompe)"},
   {key:"conclusion",label:"Conclusion et signatures"},
 ];
+// pompe « sans moteur » : pas de section électrique, et des intitulés sans moteur
+const sectionsPompeSeule=sections=>sections.filter(s=>s.key!=="electrique").map(s=>s.key==="mecanique"?{...s,label:"Partie hydraulique et pression"}:s.key==="apres"?{...s,label:"Niveau global de vibration après entretien (pompe)"}:s);
 const RAPPORT_SECTIONS=[
   {key:"electrique",label:"Photo à l'arrivée + rapport électrique du bobinage"},
   {key:"avant",label:"Relevé électrique + vibration avant entretien"},
@@ -2923,9 +2935,16 @@ function champsRapportListe(type){
 // ce que les rapports reçoivent en plus des photos (jamais enregistré) : type de matériel, photos de la fiche, champs, et le brouillon de la Maintenance pour un aperçu
 function metaRapport(type,photosFiche,config){return {type,fiche:photosFiche||[],champs:champsRapport(type),config:config||null};}
 // charge une fiche comme le font les pages de rapport (valeurs, photos, réponses déjà enregistrées) : sert à l'aperçu de la Maintenance
+// rapport d'une fiche validée avant l'ajout de la date de fin : reprise dans l'historique (affichage seulement, rien n'est écrit)
+async function completerDateFin(ficheId,vv){
+  if(vv.date_fin_travaux)return vv;
+  try{const rows=await db.get("fiche_historique","?fiche_id=eq."+ficheId+"&select=action,etape,moment&order=moment.asc");const d=dateFinHistorique(rows,vv);if(d)vv.date_fin_travaux=d;}catch(e){/* rapport sans date de fin */}
+  return vv;
+}
 async function preparerRapport(ficheId,type,config){
   const [valeurs,fotos,params]=await Promise.all([db.get("fiche_valeurs","?fiche_id=eq."+ficheId),db.get("fiche_photos","?fiche_id=eq."+ficheId+"&order=created_at"),chargerParamsApp()]);
   const vv={};if(Array.isArray(valeurs))valeurs.forEach(r=>{vv[r.champ_id]=r.valeur;});
+  await completerDateFin(ficheId,vv);
   const photosFiche=Array.isArray(fotos)?fotos.map(p=>({...p,url:db.photoUrl(p.storage_path)})):[];
   let data,resolues;
   if(type===TYPE_CHEMINEE){
@@ -2938,8 +2957,8 @@ async function preparerRapport(ficheId,type,config){
     RAPPORT_TEXT_KEYS.forEach(k=>{if(vv["rapport_"+k]!==undefined)data[k]=vv["rapport_"+k];});
     RAPPORT_VERDICT_KEYS.forEach(k=>{if(vv["rapport_"+k]!==undefined)data[k]=vv["rapport_"+k];});
     RAPPORT_PHOTO_SLOTS.forEach(s=>{const k="photo_"+s.key+"_url";if(vv["rapport_"+k]!==undefined)data[k]=vv["rapport_"+k];});
-    if(data.commentaire_apres===undefined)data.commentaire_apres=DEPART_ATELIER_DEFAUT;
-    if(data.materiel_controle===undefined)data.materiel_controle=(params&&params.rapport_materiel_controle)||MATERIEL_CONTROLE_DEFAUT;
+    if(data.commentaire_apres===undefined)data.commentaire_apres=departAtelierDefaut(vv);
+    if(data.materiel_controle===undefined)data.materiel_controle=materielControleDefaut((params&&params.rapport_materiel_controle)||MATERIEL_CONTROLE_DEFAUT,vv);
     resolues={};
     RAPPORT_PHOTO_SLOTS.forEach(s=>{resolues[s.key]=photoDuSlot(s,photosFiche,data);});
   }
@@ -2990,9 +3009,10 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       db.get("fiche_valeurs","?fiche_id=eq."+ficheId),
       db.get("fiche_photos","?fiche_id=eq."+ficheId+"&order=created_at"),
       chargerParamsApp(),
-    ]).then(([valeurs,fotos,params])=>{
+    ]).then(async([valeurs,fotos,params])=>{
       const vv={};
       if(Array.isArray(valeurs))valeurs.forEach(r=>{vv[r.champ_id]=r.valeur;});
+      await completerDateFin(ficheId,vv);
       setV(vv);
       if(Array.isArray(fotos))setPhotos(fotos.map(p=>({...p,url:db.photoUrl(p.storage_path)})));
       const d={};
@@ -3000,8 +3020,8 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       RAPPORT_VERDICT_KEYS.forEach(k=>{if(vv["rapport_"+k]!==undefined)d[k]=vv["rapport_"+k];});
       RAPPORT_PHOTO_SLOTS.forEach(s=>{const k="photo_"+s.key+"_url";if(vv["rapport_"+k]!==undefined)d[k]=vv["rapport_"+k];});
       // textes habituels proposés (visibles et modifiables dans le formulaire avant l'export)
-      if(d.commentaire_apres===undefined)d.commentaire_apres=DEPART_ATELIER_DEFAUT;
-      if(d.materiel_controle===undefined)d.materiel_controle=(params&&params.rapport_materiel_controle)||MATERIEL_CONTROLE_DEFAUT;
+      if(d.commentaire_apres===undefined)d.commentaire_apres=departAtelierDefaut(vv);
+      if(d.materiel_controle===undefined)d.materiel_controle=materielControleDefaut((params&&params.rapport_materiel_controle)||MATERIEL_CONTROLE_DEFAUT,vv);
       setData(d);
       setLoading(false);
     });
@@ -3028,11 +3048,11 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
   // texte de départ du descriptif (une seule fois : ce qui est déjà écrit n'est jamais remplacé) et choix de la nature
   useEffect(()=>{
     if(!pompeAutre||loading)return;
-    setData(d=>d.descriptif_travaux===undefined?{...d,descriptif_travaux:POMPE_DESCRIPTIF_DEFAUT[naturePompe(d)]}:d);
+    setData(d=>d.descriptif_travaux===undefined?{...d,descriptif_travaux:descriptifPompeDefaut(naturePompe(d),v)}:d);
   },[pompeAutre,loading]);
   function changerNature(val){
-    setData(d=>{const ancien=POMPE_DESCRIPTIF_DEFAUT[naturePompe(d)];const n={...d,nature_rapport:val};
-      if(!has_(d.descriptif_travaux)||String(d.descriptif_travaux).trim()===ancien)n.descriptif_travaux=POMPE_DESCRIPTIF_DEFAUT[val==="expertise"?"expertise":"entretien"];
+    setData(d=>{const ancien=descriptifPompeDefaut(naturePompe(d),v);const n={...d,nature_rapport:val};
+      if(!has_(d.descriptif_travaux)||String(d.descriptif_travaux).trim()===ancien)n.descriptif_travaux=descriptifPompeDefaut(val==="expertise"?"expertise":"entretien",v);
       return n;});
   }
   // textes proposés au départ pour une pompe DIP (une seule fois : ce qui est déjà écrit n'est jamais remplacé)
@@ -3040,7 +3060,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
     if(!dip||loading)return;
     setData(d=>{
       const n={...d};let ch=false;
-      if(n.descriptif_travaux===undefined){n.descriptif_travaux=DIP_DESCRIPTIF_DEFAUT;ch=true;}
+      if(n.descriptif_travaux===undefined){n.descriptif_travaux=estSansMoteur(v)?descriptifPompeDefaut("entretien",v):DIP_DESCRIPTIF_DEFAUT;ch=true;}
       if(n.dip_pompe_texte===undefined){n.dip_pompe_texte=DIP_POMPE_TEXTE_DEFAUT;ch=true;}
       if(n.dip_conclusion===undefined){n.dip_conclusion=dipConclusionDefaut(v);ch=true;}
       return ch?n:d;
@@ -3159,7 +3179,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
     {(!generique||pompeAutre)&&<div style={{...S.card,border:"1.5px solid #1B4F8A"}}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Sections à inclure dans ce rapport</p>
       <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 12px"}}>Informations chantier, sommaire et norme ISO sont toujours inclus. Décochez ce qui ne s'applique pas à cette intervention.</p>
-      {(pompeAutre?RAPPORT_SECTIONS_POMPE:RAPPORT_SECTIONS).map(s=>(
+      {(pompeAutre?(estSansMoteur(v)?sectionsPompeSeule(RAPPORT_SECTIONS_POMPE):RAPPORT_SECTIONS_POMPE):RAPPORT_SECTIONS).map(s=>(
         <label key={s.key} style={{display:"flex",alignItems:"center",gap:8,fontSize:13,marginBottom:6,cursor:"pointer"}}>
           <input type="checkbox" checked={sectionActive(s.key)} onChange={()=>toggleSection(s.key)}/>
           {s.label}
@@ -3180,7 +3200,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
 
     {pompeAutre&&<div style={S.card}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Relevé d'information</p>
-      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 10px"}}>Moteur et pompe (marque, type, n° de série, plaques) sont repris de la fiche.</p>
+      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 10px"}}>{estSansMoteur(v)?"La pompe (marque, type, n° de série, plaque) est reprise de la fiche.":"Moteur et pompe (marque, type, n° de série, plaques) sont repris de la fiche."}</p>
       <label style={S.lbl}>Remarque sur l'ensemble (âge, état général, conseil…)</label>
       <textarea value={data.remarque_releve||""} onChange={e=>upd("remarque_releve",e.target.value)} placeholder="Ex : L'ensemble date de 2005 mais reste conforme, prévoir une pompe neuve lors du prochain entretien." style={{...S.inp,minHeight:60,resize:"vertical",fontFamily:"inherit"}}/>
     </div>}
@@ -3284,7 +3304,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 10px"}}>Imprimé en fin de rapport, une ligne par appareil. Vérifiez les dates avant chaque envoi.</p>
       <textarea value={data.materiel_controle||""} onChange={e=>upd("materiel_controle",e.target.value)} style={{...S.inp,minHeight:110,resize:"vertical",fontFamily:"inherit"}}/>
       <div style={{display:"flex",alignItems:"center",gap:10,marginTop:8,flexWrap:"wrap"}}>
-        <button type="button" style={{...S.p2,fontSize:12,padding:"6px 12px"}} onClick={memoriserMateriel}>💾 Garder cette liste comme liste habituelle</button>
+        {/* pas depuis une pompe sans moteur : sa liste raccourcie remplacerait la liste habituelle des moteurs */}{!estSansMoteur(v)&&<button type="button" style={{...S.p2,fontSize:12,padding:"6px 12px"}} onClick={memoriserMateriel}>💾 Garder cette liste comme liste habituelle</button>}
         {modeleOk&&<span style={{fontSize:12,color:"#22863A"}}>✓ Liste mémorisée pour les prochains rapports</span>}
       </div>
     </div>}
@@ -3338,9 +3358,10 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
       db.get("fiche_valeurs","?fiche_id=eq."+ficheId),
       db.get("fiche_photos","?fiche_id=eq."+ficheId+"&order=created_at"),
       chargerParamsApp(),
-    ]).then(([valeurs,fotos,params])=>{
+    ]).then(async([valeurs,fotos,params])=>{
       const vv={};
       if(Array.isArray(valeurs))valeurs.forEach(r=>{vv[r.champ_id]=r.valeur;});
+      await completerDateFin(ficheId,vv);
       setV(vv);
       if(Array.isArray(fotos))setPhotos(fotos.map(p=>({...p,url:db.photoUrl(p.storage_path)})));
       // proposé d'après la fiche, puis ce qui a déjà été enregistré dans ce rapport
@@ -3827,21 +3848,26 @@ function valeursParDefaut(type){
   return out;
 }
 function champsPourTypeBase(type){
-  if(type===TYPE_CHEMINEE)return CHAMPS_CHEMINEE;
-  return type==="Pompe"?CHAMPS_POMPE:type==="Moto-réducteur"?CHAMPS_REDUCTEUR:type==="Ventilateur"?CHAMPS_VENTILATEUR:type==="Autre"?CHAMPS_AUTRE:CHAMPS;
+  const map=type===TYPE_CHEMINEE?CHAMPS_CHEMINEE:type==="Pompe"?CHAMPS_POMPE:type==="Moto-réducteur"?CHAMPS_REDUCTEUR:type==="Ventilateur"?CHAMPS_VENTILATEUR:type==="Autre"?CHAMPS_AUTRE:CHAMPS;
+  return champsAvecDemandes(map,cleAtelier(type)); // observations, photos obligatoires, date de fin… (demandesFiche.js)
 }
 // clé de configuration d'un type de matériel (atelier) : tout ce qui n'est pas listé suit la fiche Moteur
 const cleAtelier=type=>(type===TYPE_CHEMINEE||type==="Pompe"||type==="Moto-réducteur"||type==="Ventilateur"||type==="Autre")?type:"Moteur";
+declarerFichePompe(champsPourTypeBase("Pompe"));
 function champsPourType(type){return appliquerConfig(champsPourTypeBase(type),cleAtelier(type));}
+// champs d'UNE fiche : une pompe « sans moteur » perd tout ce qui concerne le moteur
+function champsPourFiche(type,v){const c=champsPourType(type);return type==="Pompe"&&estSansMoteur(v)?adapterSansMoteur(c):c;}
 function etapesPourType(type,v){
   if(type===TYPE_CHEMINEE)return ETAPES_CHEMINEE;
+  if(type==="Pompe"&&estSansMoteur(v))return ETAPES_POMPE.filter(e=>!ETAPES_MOTEUR.includes(e));
   return type==="Pompe"?avecEssaisMoteurSeul(ETAPES_POMPE,v):type==="Moto-réducteur"?avecEssaisMoteurSeul(ETAPES_REDUCTEUR,v):type==="Ventilateur"?etapesVentilateurPour(v):etapesMoteurPour(v);
 }
 // listes d'étapes possibles selon les réponses (moteur neuf, ventilateur seul…) : la Maintenance s'en sert pour avertir qu'une étape d'arrivée n'apparaît pas toujours
 function variantesEtapesPourType(type){
   const vs=type==="Ventilateur"?[{},{recu_ventilateur:"Ventilateur seul"},{moteur_neuf_debut:"Oui"}]
     :(type==="Moteur"||type==="Autre")?[{},{moteur_neuf_debut:"Oui"},{moteur_neuf_debut:"Oui",essais_moteur_neuf:"Oui"},{essai_vide_avant:"Non",moteur_neuf:"Non"}]
-    :(type==="Pompe"||type==="Moto-réducteur")?[{},{essais_moteur_seul:"Oui"}]
+    :type==="Pompe"?[{},{essais_moteur_seul:"Oui"},{sans_moteur:"Oui"}]
+    :type==="Moto-réducteur"?[{},{essais_moteur_seul:"Oui"}]
     :[{}];
   return vs.map(v=>etapesPourType(type,v));
 }
@@ -3873,9 +3899,12 @@ function PageFiche({ficheInit,typeMateriel,sessionTech,techs,clients,onAddClient
     return()=>{window.removeEventListener("resize",mesurer);window.removeEventListener("scroll",mesurer);if(ro)ro.disconnect();};
   },[]);
   const isPompe=typeMateriel==="Pompe";
-  const champsActifs=champsPourType(typeMateriel);
   function draftSiCorrespond(){const d=loadDraft();if(!d)return null;return d.ficheId===(ficheInit?.id||null)?d:null;}
+  // brouillon qui existait AVANT cette ouverture (page rechargée) : le seul qui peut passer devant la base. Celui que cette ouverture écrit
+  // ne contient d'abord que les valeurs de départ (date de création de la fiche) et remplaçait la date d'entrée saisie (corrigé le 21/12/2026).
+  const [brouillonInitial]=useState(draftSiCorrespond);
   const [ficheId,setFicheId]=useState(ficheInit?.id||null);const [v,setV]=useState(()=>{const d=draftSiCorrespond();if(d)return d.v;return {...(!ficheInit?.id?valeursParDefaut(typeMateriel):{}),de:ficheInit?.de||"",date_entree:(ficheInit?.id&&ficheInit.created_at?String(ficheInit.created_at).slice(0,10):today()),...(!ficheInit?.id&&seedValeurs?seedValeurs:{})};});const [nomsValides,setNomsValides]=useState(()=>{const d=draftSiCorrespond();if(d){if(Array.isArray(d.nomsValides))return d.nomsValides;if(d.nomsValides===null)return null;const dv=d.v||{};const ls=insererEtapeSuiviDevis(etapesPourType(typeMateriel,dv),dv,typeMateriel||"Moteur");return(d.validees||[]).map(i=>ls[i]).filter(Boolean);}return ficheInit?.id?null:[];});const [saving,setSaving]=useState(false);const [flash,setFlash]=useState(null);const [erreur,setErreur]=useState(null);const [apercu,setApercu]=useState(false);const [photos,setPhotos]=useState([]);const [statutChantier,setStatutChantier]=useState(()=>{const d=draftSiCorrespond();return d?d.statutChantier:(ficheInit?.statut_chantier||"A_demonter");});const [commentaires,setCommentaires]=useState("");const [piecesCommande,setPiecesCommande]=useState([]);const [savingComm,setSavingComm]=useState(false);
+  const champsActifs=champsPourFiche(typeMateriel,v);
   const etapesActives=insererEtapeSuiviDevis(etapesPourType(typeMateriel,v),v,typeMateriel||"Moteur");
   // Étapes validées : rangées PAR NOM (valeur cachée « __etapes_ok ») pour qu'une réponse qui ajoute ou retire une étape ne décale pas les validations ; une fiche plus ancienne (numéros d'étapes) est convertie à l'ouverture.
   // « validees » (numéros) et « actif » (première étape non validée) en sont déduits. Une fois l'Entrée validée, les étapes se remplissent dans n'importe quel ordre (02/11/2026).
@@ -3971,14 +4000,14 @@ function PageFiche({ficheInit,typeMateriel,sessionTech,techs,clients,onAddClient
       if(brut){try{const a=JSON.parse(brut);if(Array.isArray(a)){noms=a;persisteRef.current=true;}}catch(e){/* liste illisible : on repart des numéros */}}
       if(noms===null){const ls=insererEtapeSuiviDevis(etapesPourType(typeRef.current,m),m,typeRef.current||"Moteur");noms=(ficheInit.etapes_validees||[]).map(i=>ls[i]).filter(Boolean);}
       setNomsValides(p=>p!==null?p:noms);
-      setV(p=>{const merge={...p,...m};const d=draftSiCorrespond();return d?{...merge,...d.v}:merge;});setCommentaires(m["__commentaires"]||"");setChargeFini(true);});
+      setV(p=>{const merge={...p,...m};const d=brouillonInitial;return d&&d.ficheId===ficheInit.id&&d.charge!==false?{...merge,...d.v}:merge;});setCommentaires(m["__commentaires"]||"");setChargeFini(true);});
     db.get("fiche_photos","?fiche_id=eq."+ficheInit.id+"&order=created_at").then(rows=>{if(!Array.isArray(rows))return;setPhotos(rows.map(p=>({...p,url:db.photoUrl(p.storage_path)})));});
     db.get("suivi_pieces","?fiche_id=eq."+ficheInit.id).then(rows=>{if(Array.isArray(rows))setPiecesCommande(rows);});
   },[ficheInit?.id]);
   useEffect(()=>{
     if(verrou)return; // fiche en lecture seule (tenue par quelqu'un d'autre) : rien à récupérer en cas de plantage
-    saveDraft({ficheId,typeMateriel,sessionTech,v,actif,validees,nomsValides,statutChantier});
-  },[ficheId,typeMateriel,sessionTech,v,actif,validees,nomsValides,statutChantier,verrou]);
+    saveDraft({ficheId,typeMateriel,sessionTech,v,actif,validees,nomsValides,statutChantier,charge:chargeFini});
+  },[ficheId,typeMateriel,sessionTech,v,actif,validees,nomsValides,statutChantier,verrou,chargeFini]);
   const instantaneRef=useRef({v:"",c:""});instantaneRef.current={v:JSON.stringify(v),c:commentaires};
   useEffect(()=>{
     if(!chargeFini)return undefined;
@@ -4119,6 +4148,9 @@ const onChange=useCallback((id,val)=>setV(p=>{
     setSaving(true);setErreur(null);
     const instV=JSON.stringify(v);
     try{
+      // date de fin des travaux : fixée à la 1re validation du remontage, ensuite on la garde
+      const dateFin=!v.date_fin_travaux&&etapesActives[idx]===etapeDeFin(etapesActives)?today():"";
+      const vf=dateFin?{...v,date_fin_travaux:dateFin}:v;
       let fid=ficheId;const newNoms=[...new Set([...nomsCourants,etapesActives[idx]])];const newVal=etapesActives.map((n,i)=>newNoms.includes(n)?i:-1).filter(i=>i>=0);const toutFini=etapesActives.every((_,i)=>newVal.includes(i));const suivante=etapesActives.findIndex((_,i)=>!newVal.includes(i));const etapeSuivante=suivante<0?Math.max(etapesActives.length-1,0):suivante;const declencheDevis=etapesActives[idx]===ETAPE_DECLENCHE_DEVIS[typeMateriel||"Moteur"];
       let newSC=statutChantier;
       if(declencheDevis&&statutChantier==="A_demonter")newSC=v.devis_necessaire==="Non"?"A_remonter":"Devis";
@@ -4127,10 +4159,10 @@ const onChange=useCallback((id,val)=>setV(p=>{
         const res=await db.post("fiches",{de:v.de,materiel:v.materiel_lieu||matDefaut,client:v.client||"",statut:toutFini?"Terminée":"En cours",statut_chantier:newSC,etape_active:etapeSuivante,etapes_validees:newVal,type_materiel:typeMateriel||"Moteur"});
         fid=Array.isArray(res)?res[0]?.id:res?.id;if(!fid)throw new Error("Impossible de créer la fiche");setFicheId(fid);
         await rattacherPhotos(fid);
-        await ecrireValeursFiche(fid,v);
+        await ecrireValeursFiche(fid,vf);
       }else{
         // fiche existante : les valeurs d'abord ; si la base refuse, l'étape n'est pas comptée validée et rien n'a été supprimé
-        await ecrireValeursFiche(fid,v);
+        await ecrireValeursFiche(fid,vf);
         const maj=await db.patch("fiches","?id=eq."+fid,{de:v.de,client:v.client||"",materiel:v.materiel_lieu||matDefaut,statut:toutFini?"Terminée":"En cours",statut_chantier:newSC,etape_active:etapeSuivante,etapes_validees:newVal});
         if(!Array.isArray(maj))throw new Error("la fiche n'a pas pu être mise à jour (connexion ?)");
         setStatutChantier(newSC);
@@ -4140,7 +4172,8 @@ const onChange=useCallback((id,val)=>setV(p=>{
       await db.post("fiche_historique",{fiche_id:fid,technicien:sessionTech,action:"Étape validée",etape:etapesActives[idx]});
       if(onFicheUpdated)onFicheUpdated(fid,{statut:toutFini?"Terminée":"En cours",statut_chantier:newSC});
       setNomsValides(newNoms);setFlash(idx);setTimeout(()=>setFlash(null),3000);onFicheUpdated(fid,{de:v.de,client:v.client||"",materiel:v.materiel_lieu||matDefaut,statut_chantier:newSC});
-      marquerV(instV);
+      if(dateFin)setV(p=>({...p,date_fin_travaux:dateFin}));
+      marquerV(dateFin?JSON.stringify(vf):instV);
       clearDraft();
       if(idx===0)setOffreGarde(true);
     }catch(e){setErreur("Erreur : "+e.message);}finally{setSaving(false);}
@@ -4190,7 +4223,7 @@ const onChange=useCallback((id,val)=>setV(p=>{
       {flash==="saved_partiel"&&<div style={{...S.ok,background:"#EEF4FF",color:"#1B4F8A",border:"1px solid #D6E4F7"}}>💾 Données sauvegardées.</div>}{flash!==null&&flash!=="saved_partiel"&&<div style={S.ok}>✅ Étape "{etapesActives[flash]}" enregistrée.</div>}{offreGarde&&<div style={{...S.info,flexWrap:"wrap",justifyContent:"space-between"}}><span>📄 Entrée validée : imprimez la page de garde (une feuille A4) pour le dossier papier.</span><span style={{display:"flex",gap:8}}><button type="button" style={{...S.p1,fontSize:12,padding:"6px 12px"}} onClick={imprimerPageDeGarde}>🖨 Imprimer la page de garde</button><button type="button" style={{...S.p2,fontSize:12,padding:"6px 10px"}} onClick={()=>setOffreGarde(false)} aria-label="Fermer">✕</button></span></div>}
       {erreur&&<div style={{...S.alert,marginBottom:14}}>{erreur}</div>}
       {avisRail&&<div style={{...S.alert,marginBottom:14,background:"#FFF8E1",borderColor:"#E8720C",color:"#8A4B00"}}>⚠ {avisRail}</div>}
-      {etapesActives.map((nom,i)=><SectionEtape key={nom} nom={nom} idx={i} total={etapesActives.length} actif={actif} pret={chargeFini} validees={validees} v={v} nr={!!nrMap[i]} onChange={onChange} onNR={()=>onChange(cleNr(nom),v[cleNr(nom)]==="Oui"?"Non":"Oui")} onValider={()=>save(i)} onSauvegarder={()=>savePartiel(i)} onEnregistrerEtape={()=>enregistrerModifs(nom)} onAutoSaveChamp={onAutoSaveChamp} sessionTech={sessionTech} techs={techs} clients={clients} onAddClient={onAddClient} saving={saving} ficheId={ficheId} cheminBase={chem.chemin} categories={categories} photos={photos} onPhotoAdded={onPhotoAdded} onPhotoRemoved={onPhotoRemoved} champsSource={champsActifs} onPageDeGarde={i===0?imprimerPageDeGarde:null}/>)}
+      {etapesActives.map((nom,i)=><SectionEtape key={nom} nom={nom} idx={i} total={etapesActives.length} actif={actif} pret={chargeFini} validees={validees} v={v} nr={!!nrMap[i]} onChange={onChange} onNR={()=>onChange(cleNr(nom),v[cleNr(nom)]==="Oui"?"Non":"Oui")} onValider={()=>save(i)} onSauvegarder={()=>savePartiel(i)} onEnregistrerEtape={()=>enregistrerModifs(nom)} onAutoSaveChamp={onAutoSaveChamp} sessionTech={sessionTech} techs={techs} clients={clients} onAddClient={onAddClient} saving={saving} ficheId={ficheId} cheminBase={chem.chemin} categories={categoriesDuType(categories,typeMateriel)} photos={photos} onPhotoAdded={onPhotoAdded} onPhotoRemoved={onPhotoRemoved} champsSource={champsActifs} onPageDeGarde={i===0?imprimerPageDeGarde:null}/>)}
 
       <SectionMaterielCommander v={v} ficheId={ficheId} de={v.de} client={v.client||""} piecesInit={piecesCommande} onSave={setPiecesCommande} typeMateriel={typeMateriel} qui={sessionTech}/>
       {onOuvrirCommandes&&<SectionCommandesLiees de={v.de} onOuvrirCommandes={onOuvrirCommandes}/>}
@@ -4677,7 +4710,7 @@ if(typeof window!=="undefined"){
   window.__CHAMPS_POMPE=CHAMPS_POMPE;
   window.__ETAPES=ETAPES;
   window.__ETAPES_POMPE=ETAPES_POMPE;
-  window.__champsPour=(type,v)=>champsPourType(type||((v&&v.type_materiel_libre)?"Autre":"Moteur"));
+  window.__champsPour=(type,v)=>champsPourFiche(type||((v&&v.type_materiel_libre)?"Autre":"Moteur"),v);
   window.__etapesPour=(type,v)=>{const t=type||((v&&v.type_materiel_libre)?"Autre":"Moteur");return insererEtapeSuiviDevis(etapesPourType(t,v||{}),v||{},t);};
 }
 
@@ -6849,13 +6882,13 @@ export default function App(){
   const [changerPers,setChangerPers]=useState(false);const [menuPersonne,setMenuPersonne]=useState(false);
   const [demandeQui,setDemandeQui]=useState(null); // {cb} : « qui utilise l'application ? » demandé par une fiche
   const [retourFiche,setRetourFiche]=useState("accueil"); // page où revenir en quittant une fiche ouverte depuis le suivi clients ou la fiche client
-  const [page,setPage]=useState(()=>loadDraft()?"fiche":"dashboard");const [sessionTech,setSessionTech]=useState(()=>loadDraft()?.sessionTech||null);const [ficheOuverte,setFicheOuverte]=useState(()=>{const d=loadDraft();return d?{id:d.ficheId,de:d.v?.de,client:d.v?.client,materiel_lieu:d.v?.materiel_lieu,type_materiel:d.typeMateriel,statut_chantier:d.statutChantier,etape_active:d.actif,etapes_validees:d.validees}:null;});const [ouvrirApercu,setOuvrirApercu]=useState(false);const [typeMat,setTypeMat]=useState(()=>loadDraft()?.typeMateriel||"Moteur");const [pieces,setPieces]=useState([]);const [demandeIdent,setDemandeIdent]=useState(false);const [pending,setPending]=useState(null);const [techs,setTechs]=useState(TECHNICIENS_FB);const [clients,setClients]=useState([]);const [categories,setCategories]=useState(CATS_FB.map(n=>({nom:n,slug:slugCat(n)})));const [fiches,setFiches]=useState([]);const [rapportFicheId,setRapportFicheId]=useState(null);const [seedValeurs,setSeedValeurs]=useState(null);
+  const [page,setPage]=useState(()=>loadDraft()?"fiche":"dashboard");const [sessionTech,setSessionTech]=useState(()=>loadDraft()?.sessionTech||null);const [ficheOuverte,setFicheOuverte]=useState(()=>{const d=loadDraft();return d?{id:d.ficheId,de:d.v?.de,client:d.v?.client,materiel_lieu:d.v?.materiel_lieu,type_materiel:d.typeMateriel,statut_chantier:d.statutChantier,etape_active:d.actif,etapes_validees:d.validees}:null;});const [ouvrirApercu,setOuvrirApercu]=useState(false);const [typeMat,setTypeMat]=useState(()=>loadDraft()?.typeMateriel||"Moteur");const [pieces,setPieces]=useState([]);const [demandeIdent,setDemandeIdent]=useState(false);const [pending,setPending]=useState(null);const [techs,setTechs]=useState(TECHNICIENS_FB);const [clients,setClients]=useState([]);const [categories,setCategories]=useState(()=>avecCategoriesDemandees(CATS_FB.map(n=>({nom:n,slug:slugCat(n)}))));const [fiches,setFiches]=useState([]);const [rapportFicheId,setRapportFicheId]=useState(null);const [seedValeurs,setSeedValeurs]=useState(null);
 
   useEffect(()=>{
     db.get("techniciens","?actif=eq.true&order=initiales").then(d=>{if(Array.isArray(d)&&d.length>0)setTechs(d.map(t=>t.initiales));}).catch(()=>{});
     db.get("clients","?order=nom").then(d=>{if(Array.isArray(d)&&d.length>0)setClients(d.map(c=>c.nom));}).catch(()=>{});
     chargerClientsRail();
-    db.get("categories_photos","?actif=eq.true&order=ordre").then(d=>{if(Array.isArray(d)&&d.length>0)setCategories(d);
+    db.get("categories_photos","?actif=eq.true&order=ordre").then(d=>{if(Array.isArray(d)&&d.length>0)setCategories(avecCategoriesDemandees(d));
     db.get("suivi_pieces","?order=created_at.desc").then(d=>{if(Array.isArray(d))setPieces(d);});}).catch(()=>{});
   },[]);
 

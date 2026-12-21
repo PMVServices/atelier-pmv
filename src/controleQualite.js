@@ -26,6 +26,9 @@ const REDUCTEUR = [["joint", "Joint"], ["huile", "Plein d'huile"], ["fuite", "Fu
 const POMPE = [["eau_vide", "Eau vide"], ["serrage_purge", "Serrage purge"], ["nez_roue", "Nez de roue"], ["joint_bride", "Joint de bride"]];
 const FIN = [["palette", "Palette perdue ou client"], ["etiquette", "Étiquette PMV"], ["rapport", "Rapport"], ["bl", "BL"]];
 
+// cases « Moteur » retirées d'une fiche pompe sans moteur (demandesFiche.js) ; « Accouplement » et « Peinture générale » restent
+export const IDS_QUALITE_MOTEUR = ["cq_t_moteur", ...MOTEUR.map(([id]) => "cq_" + id).filter((id) => id !== "cq_accouplement" && id !== "cq_peinture")];
+
 // prefixe : le titre précède le libellé des cases qui le suivent dans la fiche imprimée (« Pompe — Eau vide »)
 const titre = (id, label, condition, prefixe) => ({ id: "cq_t_" + id, label, type: "titre", ...(prefixe ? { prefixe: true } : {}), ...(condition ? { condition } : {}) });
 const caseAcocher = (id, label, condition) => ({ id: "cq_" + id, label, type: "fait", required: false, ...(condition ? { condition } : {}) });

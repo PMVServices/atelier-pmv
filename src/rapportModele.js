@@ -13,6 +13,7 @@
 // parts = tableau de morceaux : "texte" | { b:"texte en gras" } | { v:"ok"|"ko"|"libre", txt }
 
 import { configDuType } from "./configRapports";
+import { estSansMoteur, valeursSansMoteur } from "./demandesFiche";
 import { appliquerChapitres, typeGenerique } from "./rapportPerso";
 import { conclusionVibrations, lignesGeMoteur } from "./vibrations";
 import { derniereSerie } from "./etuvage";
@@ -97,6 +98,10 @@ export const ANCRES_POMPE = [
 export const POMPE_DESCRIPTIF_DEFAUT = { entretien: "Entretien du moteur et de la pompe", expertise: "Expertise de la pompe" };
 export const naturePompe = (data) => (data && data.nature_rapport === "expertise" ? "expertise" : "entretien");
 export const estPompeDip = (v) => String((v && v.famille_pompe) || "").trim().toUpperCase() === "DIP";
+// textes proposés au départ : une pompe « sans moteur » ne parle ni de moteur, ni de boîte à bornes, ni d'appareils de mesure électrique
+export const descriptifPompeDefaut = (nature, v) => (nature === "entretien" && estSansMoteur(v) ? "Entretien de la pompe" : POMPE_DESCRIPTIF_DEFAUT[nature]);
+export const departAtelierDefaut = (v) => (estSansMoteur(v) ? "L'arbre est protégé." : DEPART_ATELIER_DEFAUT);
+export const materielControleDefaut = (texte, v) => (estSansMoteur(v) ? String(texte).split("\n").filter((l) => !/isolement|r[ée]sistance [ée]lectrique|megger|\bADX\b/i.test(l)).join("\n") : texte);
 // Garniture mécanique (demande du 29/10/2026) : une pompe « Autre » (pas DIP) n'en a pas forcément ; la question « Garniture mécanique présente ? » de la fiche répond. « Non » : rien à lire ni à commander pour les garnitures.
 export const garnitureAbsente = (v) => !!v && !estPompeDip(v) && v.garniture_presente === "Non";
 export const DIP_DESCRIPTIF_DEFAUT = "Remplacement du moteur et modification de la roue et du flasque pour adapter une garniture mécanique plus fiable et moins onéreuse";
@@ -138,7 +143,7 @@ function capturesAppareil(data) {
 
 // photos._meta (ajouté par les pages de rapport, jamais enregistré) : { type, fiche:[{categorie_nom,url}], champs:{id:{type,label}}, config (brouillon de l'éditeur, sinon la publiée) }
 export function construireRapport(v, data, photos) {
-  v = v || {}; data = data || {}; photos = photos || {};
+  v = valeursSansMoteur(v || {}); data = data || {}; photos = photos || {};
   const meta = photos._meta || null;
   const ctxPerso = { v, champs: (meta && meta.champs) || {}, fiche: (meta && meta.fiche) || [] };
   if (meta && typeGenerique(meta.type)) return meta.type === "Pompe" ? (estPompeDip(v) ? construireRapportDip(v, data, photos, meta, ctxPerso) : construireRapportPompe(v, data, photos, meta, ctxPerso)) : construireRapportGenerique(v, data, meta, ctxPerso);
@@ -193,6 +198,7 @@ export function construireRapport(v, data, photos) {
     ["N° / date commande achat", data.commande_achat],
     ["Bordereau d'expédition", data.bordereau],
     ["Date de réception", v.date_entree ? fr(v.date_entree) : ""],
+    ["Date de fin des travaux", v.date_fin_travaux ? fr(v.date_fin_travaux) : ""],
     ["Départ de nos ateliers", data.date_depart ? fr(data.date_depart) : ""],
     ["Descriptif des travaux réalisés par " + SOCIETE.nom, data.descriptif_travaux],
   ].filter((f) => has(f[1])).map((f) => ({ k: f[0], v: String(f[1]).trim() }));
@@ -373,6 +379,8 @@ function construireRapportDip(v, data, photos, meta, ctxPerso) {
     ["Référence", txt("materiel_lieu")],
     ["N° de chantier", de],
     ["N° de commande", data.commande_achat],
+    ["Date de réception", v.date_entree ? fr(v.date_entree) : ""],
+    ["Date de fin des travaux", v.date_fin_travaux ? fr(v.date_fin_travaux) : ""],
     ["Date d'intervention", moisAnnee],
     ["Descriptif des travaux réalisés", data.descriptif_travaux],
   ].filter((f) => has(f[1])).map((f) => ({ k: f[0], v: String(f[1]).trim() }));
@@ -467,6 +475,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
     ["N° de commande client", data.commande_achat],
     ["Bordereau d'expédition", data.bordereau],
     ["Date de réception", v.date_entree ? fr(v.date_entree) : ""],
+    ["Date de fin des travaux", v.date_fin_travaux ? fr(v.date_fin_travaux) : ""],
     [dateLib, data.date_depart ? fr(data.date_depart) : ""],
     ["Descriptif des travaux réalisés par " + SOCIETE.nom, data.descriptif_travaux],
   ].filter((f) => has(f[1])).map((f) => ({ k: f[0], v: String(f[1]).trim() }));
@@ -615,12 +624,13 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
     const ppg = [num("vib_p_av_ge_apres", "Ge") && "avant " + num("vib_p_av_ge_apres", "Ge"), num("vib_p_ar_ge_apres", "Ge") && "arrière " + num("vib_p_ar_ge_apres", "Ge")].filter(Boolean);
     if (pp.length) ens.push(["Pompe — mesure de vibration " + pp.join(", ")]);
     if (ppg.length) ens.push(["Pompe — mesure d'accélération " + ppg.join(", ")]);
-    const cEns = conclusionVibrations(v, "apres", "après entretien (moteur + pompe)");
+    const sm = estSansMoteur(v), ensemble = sm ? "pompe" : "moteur + pompe", legende = sm ? "Pompe" : "Moteur + pompe";
+    const cEns = conclusionVibrations(v, "apres", "après entretien (" + ensemble + ")");
     if (has(data.ensemble_libre)) { const e = String(data.ensemble_libre).trim(); ens.push([/^l['’]ensemble/i.test(e) ? e : "L'ensemble est " + e + (/[.!]$/.test(e) ? "" : ".")]); }
     if (ens.length || photos.skf_av_rem || photos.skf_ar_rem || cEns) {
-      b.push({ t: "sous", id: "apres.ensemble", txt: "Essai en rotation — moteur + pompe" });
+      b.push({ t: "sous", id: "apres.ensemble", txt: "Essai en rotation — " + ensemble });
       if (ens.length) b.push({ t: "lignes", lignes: ens });
-      b.push(...paire(["skf_av_rem", "Moteur + pompe — côté commande"], ["skf_ar_rem", "Moteur + pompe — côté opposé commande"]));
+      b.push(...paire(["skf_av_rem", legende + " — côté commande"], ["skf_ar_rem", legende + " — côté opposé commande"]));
       if (cEns) b.push({ t: "para", parts: cEns.parts });
     }
     ajouter("apres", "Niveau global de vibration relevé après entretien", b);
@@ -741,6 +751,7 @@ function construireRapportGenerique(v, data, meta, ctxPerso) {
     ["N° / date commande achat", data.commande_achat],
     ["Bordereau d'expédition", data.bordereau],
     ["Date de réception", v.date_entree ? fr(v.date_entree) : ""],
+    ["Date de fin des travaux", v.date_fin_travaux ? fr(v.date_fin_travaux) : ""],
     ["Départ de nos ateliers", data.date_depart ? fr(data.date_depart) : ""],
     ["Descriptif des travaux réalisés par " + SOCIETE.nom, data.descriptif_travaux],
   ].filter((f) => has(f[1])).map((f) => ({ k: f[0], v: String(f[1]).trim() }));

@@ -1,4 +1,5 @@
 import {construireRapport, BANDE} from "./rapportModele";
+import {valeursSansMoteur} from "./demandesFiche";
 import {EDITION_CSS, EDITION_SCRIPT} from "./editionApercu";
 import {cleNr, cleNrJust} from "./etapeNr";
 import {sousParties} from "./sousParties";
@@ -16,6 +17,7 @@ function champVisiblePdf(c,v){if(!c.condition)return true;if(typeof c.condition=
 
 export function genHtml(v,photos,sc,comm,pieces,nrMap,champsData,etapesData,opts){
   opts=opts||{};
+  v=valeursSansMoteur(v||{}); // pompe « sans moteur » : rien du moteur sur la fiche imprimée (demandesFiche.js)
   function esc(x){return String(x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
   var isPompe=(v._type||v.type_materiel)==="Pompe";
   var typeFiche=v._type||v.type_materiel;

@@ -7,7 +7,8 @@ import {DELAI_DATE, PAS_DE_DELAI} from "./delai";
 
 const esc = (x) => String(x == null ? "" : x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 // ce qui n'est pas une réponse à écrire : conseils, verdicts, illustrations, photos
-const SANS_SAISIE = (c) => ["conseil", "verdict", "illustration", "titre", "calcul", "fait"].includes(c.type) || String(c.type || "").startsWith("photo");
+// « vierge » : une case à cocher qui doit quand même figurer sur la feuille (ex. « Pompe sans moteur »)
+const SANS_SAISIE = (c) => (["conseil", "verdict", "illustration", "titre", "calcul", "fait"].includes(c.type) && !c.vierge) || String(c.type || "").startsWith("photo");
 const options = (c) => (Array.isArray(c.options) ? c.options : []);
 const boite = () => "<i class='b'></i>";
 const trait = (mm) => "<span class='t' style='min-width:" + mm + "mm'></span>";
@@ -22,6 +23,7 @@ function contenu(c, enfants) {
   const t = c.type;
   let h;
   if (c.dictee || t === "textarea") return "<div class='zone'></div>";
+  if (t === "fait") return "<span class='o'>" + boite() + "Oui</span>";
   if (t === "oui_non") h = "<span class='o'>" + boite() + "Oui</span><span class='o'>" + boite() + "Non</span>";
   else if ((t === "choix" || t === "select") && options(c).length) h = cases(c, options(c));
   else if (t === "date") h = dateAEcrire();

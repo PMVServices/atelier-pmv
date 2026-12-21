@@ -3,6 +3,7 @@
 // genHtmlPageDeGarde(v, typeMateriel) renvoie le document HTML à imprimer (lancerImpression de pdfUtils.js).
 import {LOGO_B64} from "./pdfUtils";
 import {echeanceDe, PAS_DE_DELAI, DELAI_DATE} from "./delai";
+import {valeursSansMoteur} from "./demandesFiche";
 
 const esc = (x) => String(x == null ? "" : x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const propre = (x) => String(x == null ? "" : x).replace(/^Autre:\s*/i, "").trim();
@@ -46,7 +47,7 @@ export function lignesMarque(v, type) {
 }
 
 export function genHtmlPageDeGarde(v, type) {
-  v = v || {};
+  v = valeursSansMoteur(v || {});
   const de = propre(v.de), client = propre(v.client);
   const nomClient = client.length > 46 ? 22 : client.length > 28 ? 28 : 36;
   const lignes = [];
