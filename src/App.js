@@ -1696,6 +1696,16 @@ async function getStorageUsage(){
   }catch(e){return null;}
 }
 
+// « Mise à jour » : recharge la page, qui reprend alors la dernière version publiée (même effet que fermer et rouvrir l'appli ; la personne
+// choisie et la fiche atelier ouverte sont conservées). Demande du 21/12/2026. Petit rond dans le bandeau ; sous 700 px (bandeau plein), ligne du menu ☰.
+function mettreAJour(){if(window.confirm("Mettre à jour l'application ?\n\nLa page se recharge : enregistrez d'abord ce que vous êtes en train de saisir."))window.location.reload();}
+const IconeMaj=()=><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>;
+function BoutonMiseAJour(){
+  return(<button type="button" className="maj-appli" onClick={mettreAJour} title="Mettre à jour l'application" aria-label="Mettre à jour l'application" style={{background:"transparent",border:"none",padding:0,width:30,height:30,cursor:"pointer",color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+    <span style={{width:28,height:28,borderRadius:"50%",background:"rgba(255,255,255,0.15)",border:"1px solid rgba(255,255,255,0.25)",display:"flex",alignItems:"center",justifyContent:"center"}}><IconeMaj/></span>
+  </button>);
+}
+
 function BadgeStockage({onClick}){
   const [usage,setUsage]=React.useState(null);
   useEffect(()=>{
@@ -7032,7 +7042,7 @@ export default function App(){
           ?<img src={(process.env.PUBLIC_URL||"")+"/poste96.png"} alt="" style={{height:38,width:38,objectFit:"contain",flexShrink:0}}/>
           :<img src={LOGO_B64} alt="PMV" style={{height:30,objectFit:"contain",borderRadius:4,flexShrink:0}}/>}
         <span style={{color:"#fff",fontWeight:700,fontSize:MODE_POSTE?20:16,marginLeft:10}}>{MODE_POSTE?"Gestion de stock":"Stock"}</span>
-        <span style={{marginLeft:"auto",display:"flex",alignItems:"center",gap:10}}>{!MODE_POSTE&&chipPersonne(true)}{!MODE_POSTE&&<a href="/" style={{color:"#fff",fontSize:12,opacity:0.85,textDecoration:"underline"}}>Application complète</a>}</span>
+        <span style={{marginLeft:"auto",display:"flex",alignItems:"center",gap:10}}>{!MODE_POSTE&&chipPersonne(true)}<BoutonMiseAJour/>{!MODE_POSTE&&<a href="/" style={{color:"#fff",fontSize:12,opacity:0.85,textDecoration:"underline"}}>Application complète</a>}</span>
       </div>
       {(commercial||role==="maintenance")
         ?<div style={{maxWidth:520,margin:"40px auto",padding:"0 16px",textAlign:"center",color:"#6B7280",fontSize:14}}>Le stock n'est pas accessible avec ce profil.<div style={{marginTop:12}}><button onClick={()=>setChangerPers(true)} style={S.p1}>🔁 Changer de personne</button></div></div>
@@ -7068,6 +7078,7 @@ export default function App(){
         {!isMobile&&chipPersonne(false)}
         {tablette&&chipPersonne(false,true)}
         {!commercial&&role!=="maintenance"&&<BadgeStockage onClick={()=>setPage("stockage")}/>}
+        {width>=700&&<BoutonMiseAJour/>}
         {/* Hamburger mobile */}
         {isMobile&&<button onClick={()=>setMenuOuvert(o=>!o)} style={{background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",width:36,height:36,borderRadius:8,cursor:"pointer",fontSize:20,display:"flex",alignItems:"center",justifyContent:"center",lineHeight:1}}>
           {menuOuvert?"✕":"☰"}
@@ -7090,6 +7101,7 @@ export default function App(){
         <span style={{minWidth:0,overflowWrap:"anywhere"}}>{PROFILS[role].icone} {nomComplet(moi)}<span style={{display:"block",fontSize:12,opacity:0.85}}>{PROFILS[role].label}</span></span>
         <span style={{fontSize:12,opacity:0.85,whiteSpace:"nowrap"}}>Changer</span>
       </button>
+      {width<700&&<button type="button" onClick={mettreAJour} style={{display:"flex",alignItems:"center",gap:10,width:"100%",background:"transparent",color:"#fff",border:"none",borderTop:"1px solid rgba(255,255,255,0.2)",padding:"12px 20px",fontSize:14,cursor:"pointer",textAlign:"left"}}><IconeMaj/> Mettre à jour l'application</button>}
     </div>}
 
     {fenetrePersonne}

@@ -60,6 +60,8 @@
       @media (pointer: coarse) {
         button, input, select, textarea { min-height: 44px; font-size: 16px !important; }
         button { padding: 12px 20px !important; }
+        /* Bouton « Mise à jour » de l'en-tête : reste petit (zone de toucher de 44 px de haut) */
+        button.maj-appli { padding: 0 !important; }
         input, select, textarea { padding: 11px 12px !important; }
         input[type="checkbox"], input[type="radio"] { min-height: 0; width: 22px; height: 22px; }
         /* En-tête épinglé de la fiche atelier : boutons moins hauts, pour laisser la place au contenu */
