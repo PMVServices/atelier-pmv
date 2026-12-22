@@ -22,6 +22,7 @@ import PageCalendrier from "./Calendrier";
 import {useSuiviClients, PageSuiviClients, DashboardCommercial} from "./SuiviClients";
 import PageClients, {ouvrirClient} from "./Clients";
 import PageSuiviCheminees, {conserverLigneCheminee} from "./PageSuiviCheminees";
+import PageTensionCourroie from "./PageTensionCourroie";
 import VueDossiers from "./Dossiers";
 import {useAlertesDossiers, phraseAvant as phraseAvantCommande} from "./dossiersCommandes";
 import {PanneauResumeCommercial, verifierResumeCommercial} from "./ResumeCommercial";
@@ -6850,9 +6851,9 @@ function VueMaterielCommandes({demandes,disponible,recharger,onDemandeMateriel,p
   </div>);
 }
 
-// largeur à partir de laquelle la barre d'onglets complète s'affiche (en dessous : menu ☰). Mesuré le 17/11/2026 : 12 onglets pour l'administrateur au nom très long = 1678 px de barre ; marge d'environ 80 px.
+// largeur à partir de laquelle la barre d'onglets complète s'affiche (en dessous : menu ☰). Mesuré le 22/12/2026 : 13 onglets pour l'administrateur au nom très long = 1858 px de barre ; marge d'environ 20 px (dont la barre de défilement).
 // À remesurer (pire cas : administrateur + nom très long) chaque fois qu'on ajoute un onglet ; l'épinglage de l'en-tête de fiche (52 / 56 px) suit le même seuil.
-const SEUIL_BARRE=1760;
+const SEUIL_BARRE=1880;
 const TOUS_PROFILS=["admin","tech","commercial"],PROFILS_INTERNES=["admin","tech"];
 const NAV_ITEMS=[
   {id:"dashboard",label:"🏠 Tableau de bord",roles:TOUS_PROFILS},
@@ -6861,6 +6862,7 @@ const NAV_ITEMS=[
   {id:"rapport",label:"📧 Rapport",roles:TOUS_PROFILS},
   {id:"nonconformites",label:"⚠️ Non conformités",roles:TOUS_PROFILS}, // non-conformités écrites par chacun, vues par l'administrateur (17/11/2026) ; pas pour le profil Maintenance
   {id:"cheminees",label:"🚆 Suivi cheminées",roles:TOUS_PROFILS}, // tableau des cheminées / résistances de freinage (30/10/2026)
+  {id:"courroies",label:"➰ Tension courroie",roles:PROFILS_INTERNES}, // fréquence à obtenir sur une courroie (22/12/2026)
   {id:"suivi",label:"🔧 Matériel",roles:PROFILS_INTERNES},
   ...(SUIVI_COMMANDES?[{id:"commandes",label:"📦 Commandes",roles:PROFILS_INTERNES}]:[]),
   {id:"stock",label:"🗃 Stock",roles:PROFILS_INTERNES},
@@ -7144,6 +7146,7 @@ export default function App(){
     {page==="devis"&&commercial&&<PageSuiviClients onOuvrirFiche={fi=>ouvrirFicheDepuis(fi,"devis")} onOuvrirClient={nom=>ouvrirClient(nom,setPage)} suivi={suivi} fiches={fiches} clients={clients} par={sessionTech||nomCourt(moi)} champClient={(valeur,onChange)=><ChampClient valeur={valeur} onChange={onChange} clients={clients} onAddClient={onAddClient}/>}/>}
     {page==="calendrier"&&<PageCalendrier admin={admin} sessionTech={sessionTech||nomCourt(moi)} champClient={(valeur,onChange)=><ChampClient valeur={valeur} onChange={onChange} clients={clients} onAddClient={onAddClient}/>}/>}
     {page==="cheminees"&&<PageSuiviCheminees admin={admin} par={sessionTech||nomCourt(moi)} onOuvrirFiche={fi=>ouvrirFicheDepuis(fi,"cheminees")}/>}
+    {page==="courroies"&&!commercial&&role!=="maintenance"&&<PageTensionCourroie admin={admin} par={sessionTech||nomCourt(moi)}/>}
     {page==="stats"&&admin&&<PageStats fiches={fiches} pieces={pieces}/>}
     {page==="acces"&&admin&&<PageAcces personnes={personnes} techs={techs} moi={moi} onEnregistre={l=>setPersonnes(l)} onRetour={()=>setPage("dashboard")}/>}
   </div></LectureCtx.Provider></PersonneCtx.Provider>);
