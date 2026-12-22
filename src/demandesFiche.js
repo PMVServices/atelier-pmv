@@ -38,6 +38,30 @@ const finTravaux = (avecPhoto) => [
   {id: "date_fin_travaux", label: "Date de fin des travaux", type: "date", required: false, note: "remplie à la validation de cette étape, modifiable"},
 ];
 
+// ── Matériel en commande, pièce chez Perron (demande du 22/12/2026) ──
+const caseCommande = (id, label, idDate) => [
+  {id, label, type: "fait", required: false, imprime: "Oui"},
+  {id: idDate, label: "Date de commande — " + label.charAt(0).toLowerCase() + label.slice(1), type: "date", required: true, pasSiValidee: true, condition: {champ: id, valeur: "Oui"}},
+];
+const commandes = () => [...caseCommande("materiel_en_commande", "Matériel en commande", "materiel_commande_date"), ...caseCommande("piece_perron", "Pièce chez Perron", "piece_perron_date")];
+const IDS_COMMANDES = commandes().map((c) => c.id);
+const ESSAIS_APRES = ["Information des essais après remontage", "Essais après remontage"];
+
+const memoCommandes = new WeakMap();
+// fiche qui a une étape de suivi devis / commande : les cases quittent les essais après remontage pour cette étape, avant « Matériel reçu »
+export function placerCommandesDansSuivi(map, suivi) {
+  if (memoCommandes.has(map)) return memoCommandes.get(map);
+  const deplaces = [];
+  const out = {};
+  Object.keys(map).forEach((e) => { out[e] = ESSAIS_APRES.includes(e) ? map[e].filter((c) => (IDS_COMMANDES.includes(c.id) ? (deplaces.push(c), false) : true)) : map[e]; });
+  const liste = (out[suivi] || []).slice();
+  const i = liste.findIndex((c) => c.id === "materiel_recu");
+  liste.splice(i < 0 ? liste.length : i, 0, ...deplaces);
+  out[suivi] = liste;
+  memoCommandes.set(map, out);
+  return out;
+}
+
 const memo = new Map();
 // map : {étape: [champs]} du code ; cle : « Moteur », « Pompe »… (mêmes tableaux d'un appel à l'autre)
 export function champsAvecDemandes(map, cle) {
@@ -62,7 +86,7 @@ export function champsAvecDemandes(map, cle) {
         photo("ph_roulement_" + c + "_p", "Roulement " + lib + " pompe", "Roulement " + lib + " pompe", siPalierPompe(c))));
     }
     ["Information matériel au démontage", "Matériel au démontage moteur"].forEach((e) => avant(e, "essais_moteur_seul", ...photosDemontage()));
-    ["Information des essais après remontage", "Essais après remontage"].forEach((e) => fin(e, ...finTravaux(true)));
+    ESSAIS_APRES.forEach((e) => { if (out[e]) out[e].unshift(...commandes()); fin(e, ...finTravaux(true)); });
     avant(ETAPE_QUALITE, "cq_t_fin", ...verification());
   }
   memo.set(cle, out);

@@ -31,7 +31,7 @@ import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerP
 import {COULEUR_CHANTIER, ListeChantier, CaseEntretienAtelier, normaliserDE, htmlChantier, STATUTS_MATERIEL, lireMateriel} from "./Chantier";
 import {CHAMPS_CHEMINEE, ETAPES_CHEMINEE} from "./Cheminee";
 import {ETAPE_QUALITE, champsQualite} from "./controleQualite";
-import {champsAvecDemandes, declarerFichePompe, adapterSansMoteur, estSansMoteur, ETAPES_MOTEUR, etapeDeFin, dateFinHistorique, categoriesDuType, CATEGORIES_DEMANDEES} from "./demandesFiche";
+import {champsAvecDemandes, declarerFichePompe, adapterSansMoteur, estSansMoteur, ETAPES_MOTEUR, etapeDeFin, dateFinHistorique, categoriesDuType, CATEGORIES_DEMANDEES, placerCommandesDansSuivi} from "./demandesFiche";
 import {champsHpEtuvage} from "./etuvage";
 import {TYPE_CHEMINEE, prefixeNumero, normaliserNumero} from "./railClients";
 import PageStockRail, {synchroniserIsolateursRail, supprimerMouvementsRailFiche, chargerClientsRail} from "./Rail";
@@ -2500,6 +2500,8 @@ function CarteKanban({f,s,urgence,agenda,onProgrammer,onRetirer,onOuvrirFiche,on
     onTouchEnd={e=>{if(!lecture)onTouchEnd(e,f.id);}}
     style={{background:isDragging?"#EEF4FF":"#F8F9FA",border:"1px solid "+(isDragging?"#1B4F8A":"#E2E6EA"),borderRadius:8,marginBottom:8,cursor:"grab",opacity:isDragging?0.6:1,transition:"opacity .15s,border-color .15s",userSelect:"none"}}>
     {urgence&&<div style={{height:4,borderRadius:"8px 8px 0 0",background:urgence.color}}/>}
+    {/* « 🔒 nom » sur toute la largeur de la carte : un long nom passe à la ligne au lieu d'élargir la colonne */}
+    <div style={{width:0,minWidth:"100%",boxSizing:"border-box",padding:"0 6px"}} onClick={()=>setOuvert(!ouvert)}><BadgeVerrou id={f.id} style={{display:"block",maxWidth:"100%",boxSizing:"border-box",textAlign:"center",whiteSpace:"normal",overflowWrap:"break-word",borderRadius:8,padding:"2px 4px",marginTop:6,marginRight:0}}/></div>
     <div style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",cursor:"pointer"}} onClick={()=>setOuvert(!ouvert)}>
       <span style={{fontSize:13,color:"#9CA3AF",cursor:"grab"}}>⠿</span>
       <div style={{flex:1,minWidth:0}}>
@@ -2527,10 +2529,10 @@ function CarteKanban({f,s,urgence,agenda,onProgrammer,onRetirer,onOuvrirFiche,on
 
 // ─── FICHE ITEM (niveau 3 : Lieu/Identification) ────────────────────────
 // « 🔒 nom » sur une fiche ouverte en ce moment par quelqu'un d'autre (verrouFiche.js) : on peut quand même l'ouvrir, en lecture seule
-function BadgeVerrou({id}){
+function BadgeVerrou({id,style}){
   const m=useVerrous();const o=m[id];
   if(!o||o.d===idAppareil())return null;
-  return <span title={"En cours de modification par "+o.p} style={{display:"inline-block",maxWidth:130,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",verticalAlign:"middle",marginRight:6,fontSize:11,fontWeight:700,padding:"1px 8px",borderRadius:12,background:"#FFF8E1",color:"#8A4B00",border:"1px solid #E8720C"}}>🔒 {o.p}</span>;
+  return <span title={"En cours de modification par "+o.p} style={{display:"inline-block",maxWidth:130,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",verticalAlign:"middle",marginRight:6,fontSize:11,fontWeight:700,padding:"1px 8px",borderRadius:12,background:"#FFF8E1",color:"#8A4B00",border:"1px solid #E8720C",...style}}>🔒 {o.p}</span>;
 }
 function FicheItem({f,onOpen,onApercu,onDelete,onStatutChange,categories,onDupliquer}){
   const lecture=React.useContext(LectureCtx);
@@ -3866,7 +3868,13 @@ const cleAtelier=type=>(type===TYPE_CHEMINEE||type==="Pompe"||type==="Moto-rédu
 declarerFichePompe(champsPourTypeBase("Pompe"));
 function champsPourType(type){return appliquerConfig(champsPourTypeBase(type),cleAtelier(type));}
 // champs d'UNE fiche : une pompe « sans moteur » perd tout ce qui concerne le moteur
-function champsPourFiche(type,v){const c=champsPourType(type);return type==="Pompe"&&estSansMoteur(v)?adapterSansMoteur(c):c;}
+// avec l'étape « Suivi devis et commande », les cases « en commande » / « chez Perron » y vont ; sans elle, elles restent en haut des essais après remontage
+function champsPourFiche(type,v){
+  let c=champsPourType(type);
+  if(type==="Pompe"&&estSansMoteur(v))c=adapterSansMoteur(c);
+  if(insererEtapeSuiviDevis(etapesPourType(type,v||{}),v||{},cleAtelier(type)).includes(ETAPE_SUIVI_DEVIS))c=placerCommandesDansSuivi(c,ETAPE_SUIVI_DEVIS);
+  return c;
+}
 function etapesPourType(type,v){
   if(type===TYPE_CHEMINEE)return ETAPES_CHEMINEE;
   if(type==="Pompe"&&estSansMoteur(v))return ETAPES_POMPE.filter(e=>!ETAPES_MOTEUR.includes(e));
