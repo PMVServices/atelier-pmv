@@ -7146,7 +7146,7 @@ export default function App(){
     {page==="devis"&&commercial&&<PageSuiviClients onOuvrirFiche={fi=>ouvrirFicheDepuis(fi,"devis")} onOuvrirClient={nom=>ouvrirClient(nom,setPage)} suivi={suivi} fiches={fiches} clients={clients} par={sessionTech||nomCourt(moi)} champClient={(valeur,onChange)=><ChampClient valeur={valeur} onChange={onChange} clients={clients} onAddClient={onAddClient}/>}/>}
     {page==="calendrier"&&<PageCalendrier admin={admin} sessionTech={sessionTech||nomCourt(moi)} champClient={(valeur,onChange)=><ChampClient valeur={valeur} onChange={onChange} clients={clients} onAddClient={onAddClient}/>}/>}
     {page==="cheminees"&&<PageSuiviCheminees admin={admin} par={sessionTech||nomCourt(moi)} onOuvrirFiche={fi=>ouvrirFicheDepuis(fi,"cheminees")}/>}
-    {page==="courroies"&&!commercial&&role!=="maintenance"&&<PageTensionCourroie admin={admin} par={sessionTech||nomCourt(moi)}/>}
+    {page==="courroies"&&!commercial&&role!=="maintenance"&&<PageTensionCourroie admin={admin} par={sessionTech||nomCourt(moi)} clients={clients} champClient={(valeur,onChange)=><ChampClient valeur={valeur} onChange={onChange} clients={clients} onAddClient={onAddClient}/>}/>}
     {page==="stats"&&admin&&<PageStats fiches={fiches} pieces={pieces}/>}
     {page==="acces"&&admin&&<PageAcces personnes={personnes} techs={techs} moi={moi} onEnregistre={l=>setPersonnes(l)} onRetour={()=>setPage("dashboard")}/>}
   </div></LectureCtx.Provider></PersonneCtx.Provider>);

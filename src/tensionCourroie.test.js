@@ -1,6 +1,6 @@
 // Contrôles du calcul de tension : transmissions réelles de l'atelier (chiffres seuls) et fréquences de leurs rapports de référence.
 // Tolérance 1 Hz (arrondis). À relancer à chaque changement du calcul : CI=true npx react-scripts test --watchAll=false
-import {calculer, plage, designationCourroies} from "./tensionCourroie";
+import {calculer, plage, designationCourroies, ranger} from "./tensionCourroie";
 
 // profil, nombre, longueur ou numéro de courroie, poulie moteur, poulie réceptrice, kW, tr/min, [neuve min, neuve max, usagée min, usagée max] en Hz
 const CAS = [
@@ -80,6 +80,20 @@ test("entraxe saisi à la place de la longueur, virgules acceptées", () => {
 test("courroie trop courte ou profil peu vérifié", () => {
   expect(calculer(saisie("SPA", 1, 500, 315, 180, 5, 1500)).erreur).toMatch(/trop courte/);
   expect(calculer(saisie("B", 2, 69, 140, 280, 5.5, 1500)).avertissements.length).toBeGreaterThan(0);
+});
+
+test("dossiers : par client puis identification, sans tenir compte des majuscules ni des accents", () => {
+  const d = ranger([
+    {id: "1", client: "societe essai", lieu: "Ventilateur 10"},
+    {id: "2", client: "", lieu: ""},
+    {id: "3", client: "Société Essai ", lieu: "ventilateur 10"},
+    {id: "4", client: "Société Essai", lieu: "Ventilateur 2"},
+    {id: "5", client: "Atelier B", lieu: ""},
+  ], ["Société Essai"]);
+  expect(d.map((x) => x.nom)).toEqual(["Atelier B", "Société Essai", ""]);
+  expect(d[1].nb).toBe(3);
+  expect(d[1].lieux.map((l) => l.nom)).toEqual(["Ventilateur 2", "Ventilateur 10"]);
+  expect(d[1].lieux[1].calculs.map((c) => c.id)).toEqual(["1", "3"]);
 });
 
 test("affichage", () => {

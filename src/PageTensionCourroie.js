@@ -1,5 +1,5 @@
 import React, {useState, useEffect, useCallback} from "react";
-import {PROFILS, nombre, plage, calculer, designationCourroies, nouvelId, lireCalculs, enregistrerCalcul, supprimerCalcul} from "./tensionCourroie";
+import {PROFILS, nombre, plage, calculer, designationCourroies, nouvelId, lireCalculs, enregistrerCalcul, supprimerCalcul, ranger, cleDossier} from "./tensionCourroie";
 import {genHtmlTensionCourroie} from "./ficheTensionCourroie";
 import {lancerImpression} from "./pdfUtils";
 
@@ -38,7 +38,42 @@ function Resultat({titre, etat}) {
   </div>);
 }
 
-export default function PageTensionCourroie({admin, par}) {
+// ── dossiers des calculs enregistrés : client, puis identification / lieu (même présentation que les dossiers des fiches atelier) ──
+const s_ = (n, un, plusieurs) => n + " " + (n > 1 ? plusieurs : un);
+function Volet({ouvert, onClick, titre, detail, style, styleTitre}) {
+  return (<div role="button" tabIndex={0} aria-expanded={ouvert} onClick={onClick} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(); } }} style={{display: "flex", alignItems: "center", gap: 10, cursor: "pointer", ...style}}>
+    <span style={{fontSize: 15}}>{ouvert ? "📂" : "📁"}</span>
+    <div style={{flex: 1, minWidth: 0}}>
+      <div style={{fontWeight: 700, overflowWrap: "anywhere", ...styleTitre}}>{titre}</div>
+      <div style={{fontSize: 11, color: "#6B7280"}}>{detail}</div>
+    </div>
+    <span style={{fontSize: 13, color: "#9CA3AF"}}>{ouvert ? "▲" : "▼"}</span>
+  </div>);
+}
+// un volet est ouvert quand on cherche, ou quand il contient le calcul affiché ; sinon c'est le dernier geste qui compte
+function useVolet(cherche, contient) {
+  const [choix, setChoix] = useState(null);
+  const ouvert = cherche || (choix === null ? contient : choix);
+  return [ouvert, () => setChoix(!ouvert)];
+}
+function DossierLieu({lieu, cherche, idOuvert, ligne}) {
+  const [ouvert, basculer] = useVolet(cherche, lieu.calculs.some((c) => c.id === idOuvert));
+  return (<div style={{margin: "0 0 6px 14px", borderLeft: "2px solid #D6E4F7", paddingLeft: 10}}>
+    <Volet ouvert={ouvert} onClick={basculer} titre={lieu.nom || "Sans identification"} detail={s_(lieu.calculs.length, "calcul", "calculs")}
+      style={{padding: "8px 10px", background: "#EEF4FF", border: "1px solid #D6E4F7", borderRadius: 8}} styleTitre={{fontSize: 13, color: BLEU}}/>
+    {ouvert && <div style={{marginTop: 4}}>{lieu.calculs.map(ligne)}</div>}
+  </div>);
+}
+function DossierClient({dossier, cherche, idOuvert, ligne}) {
+  const [ouvert, basculer] = useVolet(cherche, dossier.lieux.some((l) => l.calculs.some((c) => c.id === idOuvert)));
+  return (<div style={{background: "#fff", border: "1px solid #E2E6EA", borderRadius: 10, marginBottom: 8, overflow: "hidden", minWidth: 0}}>
+    <Volet ouvert={ouvert} onClick={basculer} titre={dossier.nom || "Sans client"} detail={s_(dossier.lieux.length, "identification", "identifications") + " · " + s_(dossier.nb, "calcul", "calculs")}
+      style={{padding: "11px 14px", background: "#F8F9FA"}} styleTitre={{fontSize: 14, color: "#1A1A2E"}}/>
+    {ouvert && <div style={{padding: "8px 8px 2px 0"}}>{dossier.lieux.map((l) => <DossierLieu key={l.cle} lieu={l} cherche={cherche} idOuvert={idOuvert} ligne={ligne}/>)}</div>}
+  </div>);
+}
+
+export default function PageTensionCourroie({admin, par, clients, champClient}) {
   const [saisie, setSaisie] = useState(VIDE);
   const [ouvert, setOuvert] = useState(null); // calcul enregistré en cours de consultation (null = nouveau)
   const [liste, setListe] = useState(null);
@@ -69,9 +104,11 @@ export default function PageTensionCourroie({admin, par}) {
     if (!pret) { incomplet(); return; }
     if (!txt(saisie.client) && !txt(saisie.devis) && !txt(saisie.lieu)) { setMessage({ok: false, texte: "Indiquez le client, le n° de devis ou l'identification pour pouvoir retrouver ce calcul."}); return; }
     const base = ouvert && !commeNouveau ? ouvert : null, maintenant = new Date().toISOString();
-    const calcul = {...saisie, id: base ? base.id : nouvelId(), cree: base ? base.cree : maintenant, maj: maintenant, par: par || ""};
+    // le nom du client est repris tel qu'il est écrit dans la liste des clients
+    const client = (clients || []).find((n) => cleDossier(n) === cleDossier(saisie.client)) || txt(saisie.client);
+    const calcul = {...saisie, client, id: base ? base.id : nouvelId(), cree: base ? base.cree : maintenant, maj: maintenant, par: par || ""};
     setOccupe(true);
-    try { setListe(await enregistrerCalcul(calcul)); setOuvert(calcul); setErreurListe(""); setMessage({ok: true, texte: "✓ Calcul enregistré."}); }
+    try { setListe(await enregistrerCalcul(calcul)); setOuvert(calcul); setSaisie(saisieDe(calcul)); setErreurListe(""); setMessage({ok: true, texte: "✓ Calcul enregistré."}); }
     catch (e) { setMessage({ok: false, texte: "L'enregistrement n'a pas abouti : vérifiez la connexion et réessayez."}); }
     setOccupe(false);
   };
@@ -87,16 +124,26 @@ export default function PageTensionCourroie({admin, par}) {
   const mots = norm(recherche).split(/\s+/).filter(Boolean);
   const visibles = (liste || []).filter((c) => { const t = norm([c.client, c.devis, c.lieu, designationCourroies(c), c.par].join(" ")); return mots.every((m) => t.includes(m)); });
   const bouton = (diam, lib) => <button type="button" onClick={() => maj("ext")(diam)} aria-pressed={saisie.ext === diam} style={{...BTN_O, flex: "1 1 90px", fontSize: 13, padding: "8px 10px", ...(saisie.ext === diam ? {background: BLEU, color: "#fff"} : {})}}>{lib}</button>;
+  const dossiers = ranger(visibles, clients);
+  const ligne = (c) => (<div key={c.id} style={{display: "flex", gap: 8, alignItems: "center", borderTop: "1px solid #EEF0F2"}}>
+    <button type="button" onClick={() => ouvrir(c)} style={{flex: 1, minWidth: 0, textAlign: "left", background: ouvert && ouvert.id === c.id ? "#EEF4FB" : "transparent", border: 0, padding: "9px 6px", cursor: "pointer", fontFamily: "inherit", overflowWrap: "anywhere"}}>
+      <span style={{display: "block", fontSize: 13, fontWeight: 700, color: "#111827"}}>{[designationCourroies(c), txt(c.devis) && "Devis " + txt(c.devis)].filter(Boolean).join(" · ")}</span>
+      <span style={{display: "block", fontSize: 12, color: "#6B7280"}}>{[resume(c), jour(c.maj), txt(c.par)].filter(Boolean).join(" · ")}</span>
+    </button>
+    {admin && <button type="button" onClick={() => supprimer(c)} disabled={occupe} aria-label="Supprimer ce calcul" style={{flex: "none", background: "#fff", border: "1px solid #E2E6EA", borderRadius: 8, width: 40, height: 40, cursor: "pointer"}}>🗑</button>}
+  </div>);
 
   return (<div style={{maxWidth: "var(--lp,900px)", margin: "0 auto", padding: "20px 16px"}}>
     <h2 style={{fontSize: 20, fontWeight: 700, margin: "0 0 14px"}}>➰ Tension de courroie</h2>
     <div style={{display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,360px),1fr))", gap: 14, alignItems: "start"}}>
       <div style={CARTE}>
-        <div style={GRILLE}>
-          <Champ lib="Client" id="client" valeur={saisie.client} onChange={maj("client")}/>
+        {/* même choix de client que sur les fiches atelier (liste des clients, « nouveau client ») */}
+        <style>{"@media (pointer:fine){.tc-client input{font-size:15px !important;padding:10px 12px !important;border-radius:8px !important}}"}</style>
+        <div className="tc-client"><span style={LBL}>Client</span>{champClient(saisie.client, maj("client"))}</div>
+        <div style={{...GRILLE, marginTop: 10}}>
           <Champ lib="N° de devis" id="devis" valeur={saisie.devis} onChange={maj("devis")}/>
+          <Champ lib="Identification / lieu" id="lieu" valeur={saisie.lieu} onChange={maj("lieu")}/>
         </div>
-        <div style={{marginTop: 10}}><Champ lib="Identification / lieu" id="lieu" valeur={saisie.lieu} onChange={maj("lieu")}/></div>
         <hr style={{border: 0, borderTop: "1px solid #E2E6EA", margin: "14px 0"}}/>
         <div style={GRILLE}>
           <div style={{minWidth: 0}}>
@@ -144,19 +191,13 @@ export default function PageTensionCourroie({admin, par}) {
 
     <div style={{...CARTE, marginTop: 14}}>
       <div style={{display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8}}>
-        <h3 style={{fontSize: 16, margin: 0}}>Calculs enregistrés{liste ? " (" + liste.length + ")" : ""}</h3>
-        <input aria-label="Rechercher un calcul" style={{...INP, width: "auto", flex: "1 1 200px", maxWidth: 420}} value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Client, devis, lieu…"/>
+        <h3 style={{fontSize: 16, margin: 0}}>📁 Dossiers{liste ? " — " + s_(liste.length, "calcul", "calculs") : ""}</h3>
+        <input aria-label="Rechercher un calcul" style={{...INP, width: "auto", flex: "1 1 200px", maxWidth: 420}} value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Client, identification, devis…"/>
       </div>
       {erreurListe && <div role="alert" style={{fontSize: 13, color: "#D73A49", marginBottom: 8}}>⚠ {erreurListe} <button type="button" onClick={charger} style={{...BTN_O, padding: "4px 10px", fontSize: 12}}>Réessayer</button></div>}
       {!liste && !erreurListe && <div style={{fontSize: 13, color: "#6B7280"}}>Chargement…</div>}
       {liste && !visibles.length && <div style={{fontSize: 13, color: "#6B7280"}}>{liste.length ? "Aucun calcul ne correspond." : "Aucun calcul enregistré pour l'instant."}</div>}
-      {visibles.map((c) => (<div key={c.id} style={{display: "flex", gap: 8, alignItems: "center", borderTop: "1px solid #EEF0F2"}}>
-        <button type="button" onClick={() => ouvrir(c)} style={{flex: 1, minWidth: 0, textAlign: "left", background: ouvert && ouvert.id === c.id ? "#EEF4FB" : "transparent", border: 0, padding: "10px 6px", cursor: "pointer", fontFamily: "inherit", overflowWrap: "anywhere"}}>
-          <span style={{display: "block", fontSize: 14, fontWeight: 700, color: "#111827"}}>{[txt(c.client), txt(c.lieu)].filter(Boolean).join(" — ") || "Devis " + txt(c.devis)}</span>
-          <span style={{display: "block", fontSize: 12, color: "#6B7280"}}>{[txt(c.devis) && "Devis " + txt(c.devis), designationCourroies(c), resume(c), jour(c.maj), txt(c.par)].filter(Boolean).join(" · ")}</span>
-        </button>
-        {admin && <button type="button" onClick={() => supprimer(c)} disabled={occupe} aria-label="Supprimer ce calcul" style={{flex: "none", background: "#fff", border: "1px solid #E2E6EA", borderRadius: 8, width: 40, height: 40, cursor: "pointer"}}>🗑</button>}
-      </div>))}
+      <div className="grille-large">{dossiers.map((d) => <DossierClient key={d.cle} dossier={d} cherche={mots.length > 0} idOuvert={ouvert ? ouvert.id : null} ligne={ligne}/>)}</div>
     </div>
   </div>);
 }

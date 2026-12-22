@@ -65,7 +65,26 @@ export function calculer(s) {
   const avertissements = [];
   if (p.peu) avertissements.push("Profil " + s.profil + " peu vérifié (2 ou 3 rapports de référence) : à recouper.");
   if (kw < DOMAINE.kw[0] || kw > DOMAINE.kw[1] || rpm < DOMAINE.rpm[0] || rpm > DOMAINE.rpm[1]) avertissements.push("Puissance ou vitesse hors des cas vérifiés : à recouper.");
-  return {entraxe: E, longueur: longueur || null, vitesse, neuve: etat(NEUVE), usagee: etat(USAGEE), avertissements};
+  return {entraxe: E, longueur: longueur || null, portee: portee * 1000, vitesse, d1, d2, rpm2: rpm * d1 / d2, neuve: etat(NEUVE), usagee: etat(USAGEE), avertissements};
+}
+
+// ── dossiers des calculs enregistrés : client, puis identification / lieu (demande du 22/12/2026) ──
+export const cleDossier = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+// liste : du plus récent au plus ancien ; clients : la liste des clients de l'appli (son écriture du nom est reprise)
+export function ranger(liste, clients) {
+  const officiels = new Map((clients || []).map((n) => [cleDossier(n), n]));
+  const dossiers = new Map();
+  (liste || []).forEach((c) => {
+    const kc = cleDossier(c.client), kl = cleDossier(c.lieu);
+    if (!dossiers.has(kc)) dossiers.set(kc, {cle: kc, nom: officiels.get(kc) || String(c.client || "").trim(), nb: 0, lieux: new Map()});
+    const d = dossiers.get(kc);
+    d.nb++;
+    if (!d.lieux.has(kl)) d.lieux.set(kl, {cle: kl, nom: String(c.lieu || "").trim(), calculs: []});
+    d.lieux.get(kl).calculs.push(c);
+  });
+  // ordre alphabétique ; « sans client » et « sans identification » à la fin
+  const parNom = (a, b) => (a.cle === "") - (b.cle === "") || a.nom.localeCompare(b.nom, "fr", {numeric: true});
+  return Array.from(dossiers.values()).sort(parNom).map((d) => ({...d, lieux: Array.from(d.lieux.values()).sort(parNom)}));
 }
 
 // désignation courte : « 5 × SPA 2900 »
