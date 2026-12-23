@@ -54,8 +54,9 @@ export async function composerResume(){
   const aRenouveler=dem.filter(l=>l.type!=="commander");
   const bas=arts.filter(a=>{const q=qteEff(a),mi=miniEff(a),ma=maxiEff(a);return estPrincipal(a)&&mi!=null&&q<=mi&&(ma==null||q<ma);})
     .sort((a,b)=>(qteEff(a)>0)-(qteEff(b)>0));
-  const ligneDemande=l=>"• "+(l.categorie?l.categorie+" : ":"")+l.designation+" × "+l.quantite+" — "+[l.demandeur,l.chantier,origine(l)].filter(Boolean).join(", ")+" ("+ilYa(l.created_at)+")";
-  const lignePiece=p=>"• "+p.designation+(p.reference?" ("+p.reference+")":"")+" — fiche atelier"+(p.de?" "+p.de:"")+(p.client?" · "+p.client:"");
+  // le mail ne porte jamais de N° de devis (DE) ni de nom de client, seulement le matériel (demande du 23/12/2026) : ne pas ajouter l.chantier, p.de ni p.client
+  const ligneDemande=l=>"• "+(l.categorie?l.categorie+" : ":"")+l.designation+" × "+l.quantite+" — "+[l.demandeur,origine(l)].filter(Boolean).join(", ")+" ("+ilYa(l.created_at)+")";
+  const lignePiece=p=>"• "+p.designation+(p.reference?" ("+p.reference+")":"")+" — fiche atelier";
   const ligneStock=a=>{
     const q=qteEff(a),mi=miniEff(a),ma=maxiEff(a),cible=ma!=null?ma:mi;
     return "• "+libelleGroupe(a," + ")+(a.dimensions?" ("+a.dimensions+")":"")+" : reste "+q+(a.groupe?" au total des deux":"")+" (minimum "+mi+(ma!=null?", maximum "+ma:"")+") — à commander : "+Math.max(0,cible-q)+(q<=0?"  ⚠ RUPTURE":"");

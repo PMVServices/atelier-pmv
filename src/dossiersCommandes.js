@@ -84,7 +84,8 @@ export function lignesAAlerter(store, valides, maintenant) {
   return out.filter((l) => l.avant && ["retard", "bientot"].indexOf(etatAvant(l.avant, maintenant)) >= 0)
     .sort((a, b) => joursAvant(a.avant, maintenant) - joursAvant(b.avant, maintenant));
 }
-export const ligneAlerte = (l, maintenant) => "• " + (l.fournisseur || "Sans fournisseur") + " — " + l.designation + " × " + l.quantite + (l.chantier ? " — " + l.chantier : "") + " — " + phraseAvant(l.avant, maintenant);
+// ligne du résumé par mail : pas de N° de chantier / devis ni de client (demande du 23/12/2026)
+export const ligneAlerte = (l, maintenant) => "• " + (l.fournisseur || "Sans fournisseur") + " — " + l.designation + " × " + l.quantite + " — " + phraseAvant(l.avant, maintenant);
 
 async function idsActifs() {
   const lire = async (chemin) => { try { const r = await fetch(SUPA_URL + "/rest/v1/" + chemin, { headers: H }); const d = await r.json(); return Array.isArray(d) ? d : null; } catch (e) { return null; } };
