@@ -170,6 +170,13 @@ Ces champs s'ajoutent aux définitions du code avant la configuration de la Main
 - Dès que le flasque ou l'arbre d'un côté est hors tolérance, **« Usinage » (Oui / Non, obligatoire pour valider) + précisions en texte libre** s'affichent dessous, un bloc par côté. Une étape validée avant ne se rebloque pas.
 - **« Observations »** (texte libre, facultatif) termine **chaque étape** des fiches atelier et chantier ; imprimée seulement si elle est remplie, et jamais masquée par une sous-partie « non réalisable ». Cheminée : la case « Observations » du démontage passe à la fin, et la réception se termine toujours par « Observation / défauts constatés ».
 
+## 5 quater. Photos réduites avant l'envoi (à l'essai, demande du 23/12/2026 ; `src/reductionPhoto.js`)
+
+- Toute photo **JPEG** envoyée (fiches atelier et chantier, rapports, non-conformités) est ramenée à **1800 pixels de grand côté** (qualité 0,82) sur l'appareil, avant l'envoi (`db.uploadPhoto`). Les captures PNG et les PDF partent sans changement ; si la réduction échoue, la photo part telle quelle.
+- **Retour en arrière** demandé possible « si c'est galère » : `REDUCTION_ACTIVE = false`. Les photos déjà envoyées restent réduites.
+- Les photos envoyées avant ne sont pas touchées.
+- Envisagé ensuite, pas décidé ni codé : rangement automatique sur le NAS dans un dossier `Appli`, avec les mêmes noms de dossiers que dans l'appli.
+
 ## 6. Fiche Chantier
 
 - Couleur : vert pétrole (constante `COULEUR_CHANTIER`), validée « pour le moment ».
