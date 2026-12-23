@@ -28,8 +28,8 @@ import {useAlertesDossiers, phraseAvant as phraseAvantCommande} from "./dossiers
 import {PanneauResumeCommercial, verifierResumeCommercial} from "./ResumeCommercial";
 import {LectureCtx, PersonneCtx, EcranCode, EcranChargement, EcranQui, EcranPremierDemarrage, EcranConnexionAppareil, MenuPersonne, PageAcces, PROFILS, lirePersonnes, ecrirePersonnes, nomComplet, nomCourt, CLE_SESSION, CLE_DERNIERE, CLE_PIN} from "./Acces";
 import {departAtelierDefaut, materielControleDefaut, MATERIEL_CONTROLE_DEFAUT, naturePompe,descriptifPompeDefaut, estPompeDip, garnitureAbsente, DIP_DESCRIPTIF_DEFAUT, DIP_POMPE_TEXTE_DEFAUT, dipConclusionDefaut} from "./rapportModele";
-import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerPhotosDeFiche, ConfirmerSuppressionPhoto, avecSouris, SourcesPhoto} from "./Photos";
-import {COULEUR_CHANTIER, ListeChantier, CaseEntretienAtelier, normaliserDE, htmlChantier, STATUTS_MATERIEL, lireMateriel} from "./Chantier";
+import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerPhotosDeFiche, ConfirmerSuppressionPhoto, avecSouris, SourcesPhoto, Visionneuse} from "./Photos";
+import {COULEUR_CHANTIER, ListeChantier, CaseEntretienAtelier, normaliserDE, htmlChantier, STATUTS_MATERIEL, lireMateriel, PhotosDeLaFiche} from "./Chantier";
 import {CHAMPS_CHEMINEE, ETAPES_CHEMINEE} from "./Cheminee";
 import {ETAPE_QUALITE, champsQualite} from "./controleQualite";
 import {champsAvecDemandes, declarerFichePompe, adapterSansMoteur, estSansMoteur, ETAPES_MOTEUR, etapeDeFin, dateFinHistorique, categoriesDuType, CATEGORIES_DEMANDEES, placerCommandesDansSuivi} from "./demandesFiche";
@@ -1219,7 +1219,8 @@ function SectionPhotos({etape,ficheId,cheminBase,categories,photos,toutes,onPhot
     <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}><select value={cat} onChange={e=>setCat(e.target.value)} style={{...S.sel,flex:1,minWidth:130,fontSize:12}}><option value="">— Catégorie</option>{categories.map(c=><option key={c.nom}>{c.nom}</option>)}</select></div>
     <div style={{marginTop:8}}><SourcesPhoto occupe={uploading} onFichiers={deposer} styleBouton={S.p2}/></div>
     {errMsg&&<p style={{fontSize:11,color:"#D73A49",marginTop:4}}>{errMsg}</p>}
-    {apercu&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.9)",zIndex:500,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}} onClick={()=>setApercu(null)}><img src={apercu.url} alt={apercu.categorie_nom} style={{maxWidth:"92vw",maxHeight:"82vh",objectFit:"contain",borderRadius:8}}/><p style={{color:"#fff",marginTop:10,fontSize:13}}>{apercu.categorie_nom} — {apercu.nom_fichier}</p><p style={{color:"rgba(255,255,255,0.5)",fontSize:11,marginTop:4}}>Appuyez pour fermer</p></div>}
+    {apercu&&tablePhotos!=="fiche_photos"&&<Visionneuse photos={photosEtape} index={Math.max(0,photosEtape.indexOf(apercu))} onIndex={k=>setApercu(photosEtape[k])} onFermer={()=>setApercu(null)}/>}
+    {apercu&&tablePhotos==="fiche_photos"&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.9)",zIndex:500,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}} onClick={()=>setApercu(null)}><img src={apercu.url} alt={apercu.categorie_nom} style={{maxWidth:"92vw",maxHeight:"82vh",objectFit:"contain",borderRadius:8}}/><p style={{color:"#fff",marginTop:10,fontSize:13}}>{apercu.categorie_nom} — {apercu.nom_fichier}</p><p style={{color:"rgba(255,255,255,0.5)",fontSize:11,marginTop:4}}>Appuyez pour fermer</p></div>}
   </div>);
 }
 
@@ -4540,7 +4541,8 @@ function FicheChantier({fiche,typeEquipementInit,seedV,techs,clients,onAddClient
       setV(function(prev){return Object.assign({},prev,obj);});
     });
     db.get("fiches_chantier_photos","?fiche_id=eq."+fiche.id+"&order=created_at").then(function(p){
-      if(Array.isArray(p))setPhotos(p.map(function(ph){return Object.assign({},ph,{url:db.photoUrl(ph.storage_path)});}));
+      // la base ne garde pas l'étape d'une photo de chantier : on conserve celle connue à l'écran, sinon la photo disparaissait de son étape au premier enregistrement
+      if(Array.isArray(p))setPhotos(function(prev){return p.map(function(ph){var deja=prev.find(function(x){return x.storage_path===ph.storage_path;})||{};return Object.assign({etape:deja.etape,categorie_slug:deja.categorie_slug},ph,{url:db.photoUrl(ph.storage_path)});});});
     });
     if(fiche.statut)setStatutChantier(fiche.statut);
     if(fiche.statut_recuperation)setStatutRecuperation(fiche.statut_recuperation);
@@ -4717,6 +4719,7 @@ function FicheChantier({fiche,typeEquipementInit,seedV,techs,clients,onAddClient
           </div>}
         </div>);
       })}
+      <PhotosDeLaFiche photos={photos} ficheId={ficheId} onPhotoRemoved={function(p){setPhotos(function(prev){return prev.filter(function(x){return x!==p;});});}}/>
     </div>
   </div>);
 }

@@ -3,7 +3,7 @@ import {LectureCtx} from "./Acces";
 import {db} from "./supabase";
 import {normaliserNumero} from "./railClients";
 import {genHtml, afficherApercu, telechargerZip} from "./pdfUtils";
-import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerPhotosDeFiche, ConfirmerSuppressionPhoto, SourcesPhoto} from "./Photos";
+import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerPhotosDeFiche, ConfirmerSuppressionPhoto, SourcesPhoto, Visionneuse} from "./Photos";
 
 // Fiche chantier : liste en dossiers (client > N° DE > lieu) comme la fiche atelier, mais dans une autre couleur
 // (vert pétrole) pour ne jamais confondre les deux. Le formulaire lui-même (FicheChantier) reste dans App.js.
@@ -70,6 +70,38 @@ async function chargerFiche(f){
   const v={};(Array.isArray(vals)?vals:[]).forEach(r=>{v[r.champ_id]=r.valeur;});
   const photos=(Array.isArray(phs)?phs:[]).map(p=>({...p,url:db.photoUrl(p.storage_path)}));
   return {v,photos};
+}
+
+// ── Photos : vignettes (toucher pour agrandir, petite croix pour supprimer) ──
+function GrillePhotos({photos,onSupprimer,taille=72}){
+  const [vue,setVue]=useState(null);
+  return(<>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax("+taille+"px,1fr))",gap:6,marginTop:6}}>
+      {photos.map((p,i)=>(<div key={p.id||p.storage_path||i} style={{position:"relative",cursor:"pointer",minWidth:0}} onClick={()=>setVue(i)}>
+        {onSupprimer&&<CroixPhoto onClick={()=>onSupprimer(p)}/>}
+        <img src={p.url} alt={p.categorie_nom||""} style={{width:"100%",aspectRatio:"1",objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",display:"block"}}/>
+        {p.categorie_nom&&<div style={{position:"absolute",bottom:0,left:0,right:0,background:"rgba(0,0,0,0.6)",color:"#fff",fontSize:8,padding:"2px 3px",borderRadius:"0 0 6px 6px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.categorie_nom}</div>}
+      </div>))}
+    </div>
+    {vue!==null&&<Visionneuse photos={photos} index={vue} onIndex={setVue} onFermer={()=>setVue(null)}/>}
+  </>);
+}
+// Bas de la fiche chantier : toutes ses photos, quelle que soit l'étape (la base ne garde pas l'étape d'une photo de chantier)
+export function PhotosDeLaFiche({photos,ficheId,onPhotoRemoved}){
+  const [aSupprimer,setASupprimer]=useState(null);const [enCours,setEnCours]=useState(false);const [erreur,setErreur]=useState("");
+  if(!photos.length)return null;
+  async function supprimer(){
+    const p=aSupprimer;if(!p)return;setEnCours(true);setErreur("");
+    try{await supprimerPhotoEnBase(p,"fiches_chantier_photos",ficheId);onPhotoRemoved(p);setASupprimer(null);}
+    catch(err){setErreur("Erreur suppression : "+err.message);}
+    setEnCours(false);
+  }
+  return(<div style={{background:"#fff",border:"1.5px solid "+TEINTE.bord,borderRadius:10,padding:"12px 14px",marginBottom:12}}>
+    <p style={{margin:0,fontSize:14,fontWeight:700,color:COULEUR_CHANTIER}}>📷 Toutes les photos de la fiche ({photos.length})</p>
+    <ConfirmerSuppressionPhoto photo={aSupprimer} occupe={enCours} onConfirmer={supprimer} onAnnuler={()=>setASupprimer(null)} styleBouton={BTN_O} styleBoutonDanger={BTN_R}/>
+    <GrillePhotos photos={photos} onSupprimer={setASupprimer} taille={88}/>
+    {erreur&&<p style={{fontSize:11,color:"#D73A49",margin:"6px 0 0"}}>{erreur}</p>}
+  </div>);
 }
 
 // ── Liste en dossiers ──
@@ -190,13 +222,7 @@ function ChFicheItem({f,categories,champsPour,etapes,onOuvrir,onDupliquer,onMaj,
         <div style={{display:"flex",gap:8}}><button type="button" style={{...BTN,background:"#D73A49"}} disabled={occupe==="sf"} onClick={supprFiche}>🗑 Oui, tout supprimer</button><button type="button" style={BTN_O} onClick={()=>setConfF(false)}>Annuler</button></div>
       </div>}
       <ConfirmerSuppressionPhoto photo={photoASuppr} occupe={supprEnCours} onConfirmer={supprimerUnePhoto} onAnnuler={()=>setPhotoASuppr(null)} styleBouton={BTN_O} styleBoutonDanger={BTN_R}/>
-      {photos&&photos.length>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(72px,1fr))",gap:6,marginTop:6}}>
-        {photos.map((p,i)=>(<div key={p.id||i} style={{position:"relative",cursor:"pointer"}} onClick={()=>window.open(p.url,"_blank")}>
-          {!lecture&&<CroixPhoto onClick={()=>setPhotoASuppr(p)}/>}
-          <img src={p.url} alt={p.categorie_nom||""} style={{width:"100%",aspectRatio:"1",objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA"}}/>
-          {p.categorie_nom&&<div style={{position:"absolute",bottom:0,left:0,right:0,background:"rgba(0,0,0,0.6)",color:"#fff",fontSize:8,padding:"2px 3px",borderRadius:"0 0 6px 6px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.categorie_nom}</div>}
-        </div>))}
-      </div>}
+      {photos&&photos.length>0&&<GrillePhotos photos={photos} onSupprimer={lecture?null:setPhotoASuppr}/>}
       {photos&&photos.length===0&&<div style={{fontSize:12,color:"#9CA3AF",textAlign:"center",padding:8}}>Aucune photo</div>}
     </div>}
   </div>);

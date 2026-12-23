@@ -1,6 +1,7 @@
 // Photos des fiches : dépôt par glisser-déposer, petite croix de suppression, suppression en base.
 // Partagé par App.js (fiche atelier, fiche chantier, liste atelier) et Chantier.js (liste chantier).
 import React, {useState, useRef, useEffect} from "react";
+import {createPortal} from "react-dom";
 import {db, SUPA_URL, SUPA_KEY} from "./supabase";
 
 const ENTETES={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY};
@@ -74,6 +75,33 @@ export async function supprimerPhotosDeFiche(table,ficheId){
     if(Array.isArray(reste)&&reste.length===0){await db.deleteFile(chemin);fichiers++;}
   }
   return {lignes:lignes.length,fichiers};
+}
+
+// Photo en grand, par-dessus la page : croix pour fermer (ou Échap, ou un clic à côté), flèches ou glissement du doigt pour passer aux autres.
+export function Visionneuse({photos,index,onIndex,onFermer}){
+  const departX=useRef(null);
+  const n=photos.length;const i=Math.min(index,n-1);const p=photos[i];
+  const aller=d=>{if(n>1)onIndex((i+d+n)%n);};
+  useEffect(()=>{
+    const touche=e=>{if(e.key==="Escape")onFermer();else if(e.key==="ArrowLeft")aller(-1);else if(e.key==="ArrowRight")aller(1);};
+    window.addEventListener("keydown",touche);
+    return()=>window.removeEventListener("keydown",touche);
+  });
+  if(!p)return null;
+  const rond=(nom,signe,action,place)=><span role="button" tabIndex={0} aria-label={nom} title={nom}
+    onClick={e=>{e.stopPropagation();action();}} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();action();}}}
+    style={{position:"absolute",width:46,height:46,borderRadius:"50%",background:"rgba(0,0,0,0.6)",border:"1.5px solid rgba(255,255,255,0.8)",boxSizing:"border-box",color:"#fff",fontSize:22,lineHeight:"42px",textAlign:"center",cursor:"pointer",userSelect:"none",...place}}>{signe}</span>;
+  return createPortal(
+    <div role="dialog" aria-label="Photo en grand" onClick={e=>{e.stopPropagation();onFermer();}}
+      onTouchStart={e=>{departX.current=e.touches.length===1?e.touches[0].clientX:null;}}
+      onTouchEnd={e=>{const d=departX.current===null?0:e.changedTouches[0].clientX-departX.current;departX.current=null;if(Math.abs(d)>60)aller(d<0?1:-1);}}
+      style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.96)",zIndex:1000,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"66px 8px 16px",boxSizing:"border-box"}}>
+      <img src={p.url} alt={p.categorie_nom||""} onClick={e=>e.stopPropagation()} style={{maxWidth:"100%",maxHeight:"calc(100% - 34px)",minHeight:0,objectFit:"contain",borderRadius:8}}/>
+      <p style={{color:"#fff",margin:"10px 0 0",fontSize:13,textAlign:"center"}}>{p.categorie_nom||p.nom_fichier||"Photo"}{n>1?" · "+(i+1)+" / "+n:""}</p>
+      {rond("Fermer la photo","✕",onFermer,{top:"calc(env(safe-area-inset-top, 0px) + 10px)",right:10})}
+      {n>1&&rond("Photo précédente","‹",()=>aller(-1),{left:8,top:"50%",marginTop:-23})}
+      {n>1&&rond("Photo suivante","›",()=>aller(1),{right:8,top:"50%",marginTop:-23})}
+    </div>,document.body);
 }
 
 // Bandeau de confirmation affiché sous les vignettes
