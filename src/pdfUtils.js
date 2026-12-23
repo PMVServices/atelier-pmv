@@ -1,5 +1,6 @@
 import {construireRapport, BANDE} from "./rapportModele";
 import {valeursSansMoteur} from "./demandesFiche";
+import {controlePortee} from "./tolerances";
 import {EDITION_CSS, EDITION_SCRIPT} from "./editionApercu";
 import {cleNr, cleNrJust} from "./etapeNr";
 import {sousParties} from "./sousParties";
@@ -51,6 +52,8 @@ export function genHtml(v,photos,sc,comm,pieces,nrMap,champsData,etapesData,opts
         return out.length?out.join("<br>"):"—";
       }catch(e){return val;}
     }
+    var tol=controlePortee(id,val); // portée de flasque / d'arbre hors tolérance : signalée sur la fiche
+    if(tol&&tol.hors)return "<b style='color:#D73A49'>"+val+" "+(c.unite||"")+" — ⚠ hors tolérance</b>";
     if(c.unite)return val+" "+((c.unitesChoix&&v[id+"__unite"])||c.unite);
     return val;
   }
@@ -78,7 +81,7 @@ export function genHtml(v,photos,sc,comm,pieces,nrMap,champsData,etapesData,opts
     var sp=sousParties(nomEtape,csEtape,v,function(c){return champVisiblePdf(c,v);});
     // Trouver les champs avec valeur (hors technicien, hors info, hors photo_skf, hors champs masqués par une condition)
     var champsAvecVal=csEtape.filter(function(c){
-      return c.type!=="technicien"&&c.type!=="info"&&c.type!=="conseil"&&c.type!=="photo_skf"&&c.type!=="titre"&&c.type!=="illustration"&&champVisiblePdf(c,v)&&!sp.nrIds.has(c.id);
+      return c.type!=="technicien"&&c.type!=="info"&&c.type!=="conseil"&&c.type!=="photo_skf"&&c.type!=="titre"&&c.type!=="illustration"&&champVisiblePdf(c,v)&&!sp.nrIds.has(c.id)&&!(c.siRempli&&!String(v[c.id]||"").trim());
     });
 
     html+="<table>";
@@ -96,8 +99,8 @@ export function genHtml(v,photos,sc,comm,pieces,nrMap,champsData,etapesData,opts
     var prefixes={};var titreCourant="";csEtape.forEach(function(c){if(c.type==="titre")titreCourant=c.prefixe?c.label:"";else prefixes[c.id]=titreCourant;});
     function lib(c){return (prefixes[c.id]?prefixes[c.id]+" — ":"")+c.label;}
     // Afficher les champs 2 par 2
-    var champs2=champsAvecVal.filter(function(c){return c.type!=="textarea"&&c.type!=="materiel_liste";});
-    var champsTA=champsAvecVal.filter(function(c){return c.type==="textarea"||c.type==="materiel_liste";});
+    var champs2=champsAvecVal.filter(function(c){return c.type!=="textarea"&&c.type!=="materiel_liste"&&!c.large;});
+    var champsTA=champsAvecVal.filter(function(c){return c.type==="textarea"||c.type==="materiel_liste"||c.large;});
 
     for(var i=0;i<champs2.length;i+=2){
       var c1=champs2[i];
@@ -106,7 +109,7 @@ export function genHtml(v,photos,sc,comm,pieces,nrMap,champsData,etapesData,opts
     }
     // Textareas pleine largeur
     champsTA.forEach(function(c){
-      html+="<tr><td class='lbl'>"+lib(c)+"</td><td colspan='3' class='val'>"+fmt(c.id,c)+"</td></tr>";
+      html+="<tr><td class='lbl'>"+lib(c)+"</td><td colspan='3' class='val'"+(c.large?" style='white-space:pre-wrap'>"+esc(v[c.id]):">"+fmt(c.id,c))+"</td></tr>";
     });
     sp.liste.filter(function(s){return s.nr;}).forEach(function(s){
       html+="<tr class='nr'><td colspan='4' style='font-weight:bold;font-style:normal;font-size:10pt'>⚠ "+esc(s.titre)+" — non réalisable</td></tr><tr><td class='lbl'>Justification</td><td colspan='3' class='val'>"+(s.justification?esc(s.justification):"— (non renseignée)")+"</td></tr>";

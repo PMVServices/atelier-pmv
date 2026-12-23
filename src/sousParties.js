@@ -52,7 +52,7 @@ export function sousParties(nomEtape,champs,v,visible){
       courante={cle:k,titre,estTitre,debutId:c.id,ids:[]};
       liste.push(courante);parDebut[c.id]=courante;
     }
-    if(!estTitre){if(courante)membres.forEach(m=>courante.ids.push(m.id));n++;}
+    if(!estTitre){if(courante&&!c.horsPartie)membres.forEach(m=>courante.ids.push(m.id));n++;} // horsPartie : les « Observations » de fin d'étape restent affichées
   });
   liste.forEach(s=>{
     s.nr=v&&v[s.cle]==="Oui";

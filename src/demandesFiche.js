@@ -2,6 +2,8 @@
 // photos obligatoires, date de fin des travaux, pompe « sans moteur ».
 // Les champs sont ajoutés aux définitions du code AVANT la configuration de la Maintenance, qui peut donc les renommer, les masquer ou les déplacer.
 import {ETAPE_QUALITE, IDS_QUALITE_MOTEUR} from "./controleQualite";
+import {controlePortee} from "./tolerances";
+import {cleEtapeNr} from "./etapeNr";
 
 const rempli = (x) => String(x == null ? "" : x).trim() !== "";
 const siObs = (v) => rempli(v.observations_entree);
@@ -62,6 +64,43 @@ export function placerCommandesDansSuivi(map, suivi) {
   return out;
 }
 
+// ── Portées hors tolérance : usinage, et observations à la fin de chaque étape (demande du 23/12/2026) ──
+// une question « Usinage » par côté, dès que le flasque ou l'arbre de ce côté est hors tolérance (tolerances.js)
+const PORTEES = [
+  {cote: "av", lib: " avant", ids: ["mesure_flasque_av", "mesure_arbre_av", "diam_flasque_av", "diam_arbre_av"]},
+  {cote: "ar", lib: " arrière", ids: ["mesure_flasque_ar", "mesure_arbre_ar", "diam_flasque_ar", "diam_arbre_ar"]},
+  {cote: "v", lib: "", ids: ["mesure_arbre_v"]},
+];
+const condOk = (cd, v) => (cd.sauf !== undefined ? v[cd.champ] !== cd.sauf : v[cd.champ] === cd.valeur);
+const visible = (cd, v) => (!cd ? true : typeof cd === "function" ? cd(v) : Array.isArray(cd) ? cd.every((x) => condOk(x, v)) : condOk(cd, v));
+function ajouterUsinage(liste) {
+  PORTEES.forEach((p) => {
+    let i = -1;
+    liste.forEach((c, k) => { if (p.ids.includes(c.id)) i = k; });
+    if (i < 0) return;
+    const mesure = liste[i].condition;
+    const condition = (v) => visible(mesure, v) && p.ids.some((id) => { const r = controlePortee(id, v[id]); return !!r && r.hors; });
+    liste.splice(i + 1, 0,
+      {id: "usinage_" + p.cote, label: "Usinage" + p.lib, type: "oui_non", required: true, pasSiValidee: true, ligne: true, note: "portée hors tolérance", condition},
+      {id: "usinage_" + p.cote + "_texte", label: "Usinage" + p.lib + " — précisions", type: "text", dictee: true, required: false, siRempli: true, condition});
+  });
+}
+// large : toute la largeur sur la fiche imprimée ; horsPartie : ne disparaît pas avec la dernière sous-partie « non réalisable » ; siRempli : imprimé seulement s'il est rempli
+const FIN = {siRempli: true, large: true, horsPartie: true};
+function finirParObservations(etape, liste) {
+  const i = liste.findIndex((c) => c.id === "obs_demontage"); // cheminée : la case « Observations » existe déjà, on la met à la fin
+  if (i >= 0) { const [c] = liste.splice(i, 1); liste.push({...c, ...FIN}); return; }
+  const derniere = liste[liste.length - 1];
+  if (derniere && derniere.id === "deballage_obs") return; // réception cheminée : se termine déjà par « Observation / défauts constatés »
+  liste.push({id: "observations_etape_" + cleEtapeNr(etape), label: "Observations", type: "text", dictee: true, required: false, ...FIN});
+}
+// fiche chantier : même chose (les cases du chantier sont des « textarea »)
+export function avecObservationsChantier(map) {
+  const out = {};
+  Object.keys(map).forEach((e) => { out[e] = map[e].concat([{id: "ch_observations_" + cleEtapeNr(e), label: "Observations", type: "textarea", required: false, siRempli: true}]); });
+  return out;
+}
+
 const memo = new Map();
 // map : {étape: [champs]} du code ; cle : « Moteur », « Pompe »… (mêmes tableaux d'un appel à l'autre)
 export function champsAvecDemandes(map, cle) {
@@ -89,6 +128,7 @@ export function champsAvecDemandes(map, cle) {
     ESSAIS_APRES.forEach((e) => { if (out[e]) out[e].unshift(...commandes()); fin(e, ...finTravaux(true)); });
     avant(ETAPE_QUALITE, "cq_t_fin", ...verification());
   }
+  Object.keys(out).forEach((e) => { ajouterUsinage(out[e]); finirParObservations(e, out[e]); });
   memo.set(cle, out);
   return out;
 }

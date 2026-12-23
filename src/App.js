@@ -32,7 +32,8 @@ import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerP
 import {COULEUR_CHANTIER, ListeChantier, CaseEntretienAtelier, normaliserDE, htmlChantier, STATUTS_MATERIEL, lireMateriel, PhotosDeLaFiche} from "./Chantier";
 import {CHAMPS_CHEMINEE, ETAPES_CHEMINEE} from "./Cheminee";
 import {ETAPE_QUALITE, champsQualite} from "./controleQualite";
-import {champsAvecDemandes, declarerFichePompe, adapterSansMoteur, estSansMoteur, ETAPES_MOTEUR, etapeDeFin, dateFinHistorique, categoriesDuType, CATEGORIES_DEMANDEES, placerCommandesDansSuivi} from "./demandesFiche";
+import {champsAvecDemandes, declarerFichePompe, adapterSansMoteur, estSansMoteur, ETAPES_MOTEUR, etapeDeFin, dateFinHistorique, categoriesDuType, CATEGORIES_DEMANDEES, placerCommandesDansSuivi, avecObservationsChantier} from "./demandesFiche";
+import {controlePortee} from "./tolerances";
 import {champsHpEtuvage} from "./etuvage";
 import {TYPE_CHEMINEE, prefixeNumero, normaliserNumero} from "./railClients";
 import PageStockRail, {synchroniserIsolateursRail, supprimerMouvementsRailFiche, chargerClientsRail} from "./Rail";
@@ -1326,7 +1327,11 @@ function UnChamp({c,v,onChange,techs,clients,onAddClient,ficheId,cheminBase,phot
   else if(c.type==="choix")ctrl=<div style={{display:"flex",gap:16,flexWrap:"wrap"}}>{c.options.map(opt=><label key={opt} style={{display:"flex",alignItems:"center",gap:5,fontSize:13,cursor:"pointer"}}><input type="radio" checked={val===opt} onChange={()=>onChange(c.id,opt)}/> {opt}</label>)}</div>;
   else if(c.type==="oui_non")ctrl=<div style={{display:"flex",gap:16}}>{["Oui","Non"].map(opt=><label key={opt} style={{display:"flex",alignItems:"center",gap:5,fontSize:13,cursor:"pointer"}}><input type="radio" checked={val===opt} onChange={()=>onChange(c.id,opt)}/> {opt}</label>)}</div>;
   else if(c.type==="date")ctrl=<input type="date" value={val} onChange={e=>onChange(c.id,e.target.value)} style={S.inp}/>;
-  else if(c.type==="number")ctrl=<div><div style={{display:"flex",alignItems:"center",gap:6}}><input type="number" value={val} onChange={e=>onChange(c.id,e.target.value)} style={alerteSeuil?{...S.inpErr,flex:1}:{...S.inp,flex:1}} placeholder="—"/>{c.unite&&<span style={{fontSize:12,color:"#6B7280",whiteSpace:"nowrap"}}>{c.unite}</span>}</div>{alerteSeuil&&<div style={S.alert} role="alert">⚠ {alerteSeuil}</div>}</div>;
+  else if(c.type==="number"){
+    // portées de flasque / d'arbre hors tolérance (tolerances.js) : case en rouge et message
+    const tol=controlePortee(c.id,val);const horsTol=!!tol&&tol.hors;
+    ctrl=<div><div style={{display:"flex",alignItems:"center",gap:6}}><input type="number" value={val} onChange={e=>onChange(c.id,e.target.value)} style={alerteSeuil||horsTol?{...S.inpErr,flex:1}:{...S.inp,flex:1}} placeholder="—"/>{c.unite&&<span style={{fontSize:12,color:"#6B7280",whiteSpace:"nowrap"}}>{c.unite}</span>}</div>{alerteSeuil&&<div style={S.alert} role="alert">⚠ {alerteSeuil}</div>}{horsTol&&<div style={S.alert} role="alert">⚠ {tol.message}</div>}</div>;
+  }
   else if(c.unitesChoix)ctrl=<div style={{display:"flex",alignItems:"center",gap:6}}><input type="text" value={val} onChange={e=>onChange(c.id,e.target.value)} style={{...(manque?S.inpErr:S.inp),flex:1,minWidth:0}} placeholder="—"/><select value={v[c.id+"__unite"]||c.unite} onChange={e=>onChange(c.id+"__unite",e.target.value)} style={{...S.sel,width:76,flexShrink:0}} aria-label={"Unité — "+c.label}>{c.unitesChoix.map(u=><option key={u} value={u}>{u}</option>)}</select></div>;
   else if(c.dictee)ctrl=<ChampTexteDictee champId={c.id} valeur={val} onChange={onChange} erreur={manque}/>;
   else ctrl=<input type="text" value={val} onChange={e=>onChange(c.id,e.target.value)} onBlur={c.id==="de"?()=>{const n=normaliserNumero(val,v.client,c.prefixe);if(n!==val)onChange(c.id,n);}:undefined} style={manque?S.inpErr:S.inp} placeholder="—"/>;
@@ -1364,7 +1369,7 @@ function CasesLibres({etape,v,onChange}){
 
 // Champs larges : ils prennent toute la ligne de la grille (ordinateur) ; les autres sont des cases de même largeur
 const CHAMPS_PLEINE_LIGNE=["titre","conseil","illustration","verdict","fait","photo_requise","photo_skf","joints","materiel_liste","technicien","techniciens_multi","contact","case_atelier","tags","textarea"];
-const pleineLigne=cc=>CHAMPS_PLEINE_LIGNE.includes(cc.type)||(cc.type==="text"&&!!cc.dictee);
+const pleineLigne=cc=>!!cc.ligne||CHAMPS_PLEINE_LIGNE.includes(cc.type)||(cc.type==="text"&&!!cc.dictee);
 // Commentaires (texte avec dictée vocale : « Travaux conseillé/à effectuer », « Travaux effectué », « Conclusion »…) : toute la largeur de la grille, sans la limite de 1000 px des autres champs larges (demande du 29/10/2026)
 const commentaire=cc=>(cc.type==="text"&&!!cc.dictee)||cc.type==="textarea";
 // Trame d'une fiche sur ordinateur (≥ 1000 px) : une grille de cases TOUTES de même largeur (2 colonnes, 4 à partir de 1500 px), remplie de gauche à droite
@@ -4434,12 +4439,12 @@ const ETAPES_CHANTIER=["Informations générales","Identification équipement","
 const MATERIEL_CHANTIER=[{id:"ch_materiel",label:"Utilisé / à renouveler / à ne pas renouveler / à commander",type:"materiel_liste",required:false}];
 function champsChantierPourType(type){return appliquerConfig(champsChantierPourTypeBase(type),"ch:"+(TYPES_CHANTIER.includes(type)?type:"Autre"));}
 function champsChantierPourTypeBase(type){
-  return {
+  return avecObservationsChantier({
     "Informations générales":INFOS_CHANTIER_COMMUN,
     "Identification équipement":IDENTIFICATION_CHANTIER_PAR_TYPE[type]||IDENTIFICATION_CHANTIER_PAR_TYPE["Autre"],
     "Matériel":MATERIEL_CHANTIER,
     "Manutention & Observations":OBSERVATIONS_CHANTIER_COMMUN,
-  };
+  });
 }
 
 function PageChantier({techs,clients,onAddClient,categories,sessionTech,onOuvrirAtelier,onMaterielMaj}){

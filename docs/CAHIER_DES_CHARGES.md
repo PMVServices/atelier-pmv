@@ -163,6 +163,13 @@ Ces champs s'ajoutent aux définitions du code avant la configuration de la Main
   - Une photo déjà prise dans la catégorie, à n'importe quelle étape, suffit. Les catégories « … pompe » ne sont proposées que sur les fiches Pompe. Une étape validée avant ce changement n'est pas rebloquée. Cheminée : aucune nouvelle photo.
 - **Dates dans les rapports** : « Date de réception » (la date d'entrée de la fiche) et « Date de fin des travaux » en tête de tous les rapports. La date de fin (`date_fin_travaux`) est posée à la validation de l'étape de remontage (Contrôle qualité si la fiche n'en a pas), conservée ensuite et modifiable sur la fiche ; fiches plus anciennes : reprise de l'historique de validation.
 
+## 5 ter. Portées hors tolérance, usinage et observations par étape (demande du 23/12/2026 ; `src/tolerances.js`, `src/demandesFiche.js`)
+
+- **Hors tolérance** : flasque à partir de **+0,05 mm**, arbre à partir de **−0,02 mm** (limites incluses ; confirmé par l'utilisateur, qui écrit « 80.3 » pour 80,03). La cote de référence est le millimètre entier du roulement (roulements métriques) : sous la mesure pour un flasque, au-dessus pour un arbre. Case rouge et message « Hors tolérance : +0,07 mm sur la cote de 90 mm » ; signalé en rouge sur l'aperçu et le PDF.
+- Cases concernées : mesure flasque / arbre avant et arrière (moteur, pompe, moto-réducteur, ventilateur, autre), mesure de l'arbre du ventilateur, diamètres arbre / flasque de la cheminée. Les diamètres de garniture mécanique ne sont pas concernés.
+- Dès que le flasque ou l'arbre d'un côté est hors tolérance, **« Usinage » (Oui / Non, obligatoire pour valider) + précisions en texte libre** s'affichent dessous, un bloc par côté. Une étape validée avant ne se rebloque pas.
+- **« Observations »** (texte libre, facultatif) termine **chaque étape** des fiches atelier et chantier ; imprimée seulement si elle est remplie, et jamais masquée par une sous-partie « non réalisable ». Cheminée : la case « Observations » du démontage passe à la fin, et la réception se termine toujours par « Observation / défauts constatés ».
+
 ## 6. Fiche Chantier
 
 - Couleur : vert pétrole (constante `COULEUR_CHANTIER`), validée « pour le moment ».
