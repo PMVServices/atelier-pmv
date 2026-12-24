@@ -245,7 +245,14 @@ export async function telechargerZip(photos,valeurs,nomDossier,opts){
     if(!window.JSZip){await new Promise(function(res,rej){var s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
     var zip=new window.JSZip();
     // Photos
-    await Promise.all(photos.map(async function(p){try{var r=await fetch(p.url);var blob=await r.blob();zip.file(p.nom_fichier||p.storage_path.split("/").pop(),blob);}catch(e){}}));
+    var aMettre=photos.filter(function(p){return !/^archive:/.test(String(p.storage_path||""));}),noms=new Set(),ratees=0;
+    await Promise.all(aMettre.map(async function(p){
+      var nom=p.nom_fichier||p.storage_path.split("/").pop(),i=nom.lastIndexOf("."),tete=i>0?nom.slice(0,i):nom,ext=i>0?nom.slice(i):"",n=nom,k=2;
+      while(noms.has(n.toLowerCase()))n=tete+"_"+(k++)+ext;
+      noms.add(n.toLowerCase());
+      try{var r=await fetch(p.url);if(!r.ok)throw new Error("photo");zip.file(n,await r.blob());}catch(e){ratees++;}
+    }));
+    if(ratees)window.alert(ratees+" photo(s) n'ont pas pu être mises dans le ZIP : ne les supprimez pas, recommencez l'export.");
     // PDF via fenêtre d'impression
     if(valeurs&&Object.keys(valeurs).length>0){
       var html=opts?genHtml(valeurs,photos,opts.statut||"",opts.commentaires||"",opts.pieces||[],{},opts.champsData,opts.etapesData,opts):genHtml(valeurs,photos,"A_demonter","",[]);

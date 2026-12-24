@@ -43,6 +43,8 @@ import {creerVerrou, BATTEMENT_MS, useVerrous, verrouDeAutrui, idAppareil} from 
 import {lireStock, trouverArticle, sousMini, marquePrelevement, lirePrelevements} from "./stockLien";
 import {comparerPieces, choixProposes, devisEnAttente, enregistrerPieces, lirePieces, etatDeStatut, statutDeEtat, aCommander, attendue, figee, peutPasserEnCommande, appliquerSuite, CHAMPS_ECRITS_PAR_SUIVI} from "./suiviPieces";
 import {STOCK_FIGE} from "./stockFige";
+import {useArchivage, SectionArchivage, CarteArchivage, BandeauArchive} from "./Archivage";
+import {estArchivee, nomArchive} from "./archivePhotos";
 import VueReception, {PiecesDesFiches, piecesAttendues, useDemandesCommandees} from "./Reception";
 import {controleVibration} from "./vibrations";
 import {messageSeuil} from "./seuils";
@@ -869,6 +871,12 @@ async function chargerPourExport(f,photosDeja){
   const photos=photosDeja&&photosDeja.length?photosDeja:(Array.isArray(photoRows)?photoRows:[]).map(p=>({...p,url:db.photoUrl(p.storage_path)}));
   return {valeurs,photos,opts:{statut:f.statut_chantier||"A_demonter",commentaires:valeurs.__commentaires||"",pieces:Array.isArray(pieceRows)?pieceRows:[]}};
 }
+async function preparerArchive(f,photos){
+  const d=await chargerPourExport(f,photos);
+  return {de:d.valeurs.de,client:d.valeurs.client,lieu:d.valeurs.materiel_lieu,
+    html:genHtml(d.valeurs,d.photos,d.opts.statut,d.opts.commentaires,d.opts.pieces,{},d.opts.champsData,d.opts.etapesData,d.opts)};
+}
+const estFichePrise=async id=>!!(await verrouDeAutrui(id));
 function useWidth(){const [w,setW]=useState(window.innerWidth);useEffect(()=>{const h=()=>setW(window.innerWidth);window.addEventListener("resize",h);return()=>window.removeEventListener("resize",h);},[]);return w;}
 function grilleCols(n,width){if(width<600)return 1;if(width>=900)return n;return Math.min(n,2);}
 
@@ -1731,7 +1739,7 @@ async function getStorageUsage(){
     const SUPA_URL="https://pupbzngvudprcweukuoi.supabase.co";
     const SUPA_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1cGJ6bmd2dWRwcmN3ZXVrdW9pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIxODY3NDAsImV4cCI6MjA5Nzc2Mjc0MH0.jn025v42M3qNpAKfvy49cdCySBdTqwRz99b1EfaKYoo";
     // Nombre exact de photos, sans charger les lignes (une lecture s'arrête à 1 000) : il est dans l'en-tête « content-range ».
-    const r=await fetch(`${SUPA_URL}/rest/v1/fiche_photos?select=storage_path`,{method:"HEAD",headers:{"apikey":SUPA_KEY,"Authorization":`Bearer ${SUPA_KEY}`,"Prefer":"count=exact"}});
+    const r=await fetch(`${SUPA_URL}/rest/v1/fiche_photos?select=storage_path&storage_path=not.like.archive:*`,{method:"HEAD",headers:{"apikey":SUPA_KEY,"Authorization":`Bearer ${SUPA_KEY}`,"Prefer":"count=exact"}});
     const nb=r.ok?Number((r.headers.get("content-range")||"").split("/")[1]):NaN;
     if(!Number.isFinite(nb))return null;
     const estMo=estimerMo(nb);
@@ -1771,7 +1779,7 @@ function BadgeStockage({onClick}){
   </button>);
 }
 
-function PageStockage({fiches,onRetour}){
+function PageStockage({fiches,onRetour,archivage,admin}){
   const [photos,setPhotos]=React.useState([]);
   const [loading,setLoading]=React.useState(true);
   const [selection,setSelection]=React.useState({});
@@ -1792,10 +1800,10 @@ function PageStockage({fiches,onRetour}){
         toutes.push(...p);
         if(p.length<1000)break;
       }
-      setPhotos(toutes.map(pp=>({...pp,url:db.photoUrl(pp.storage_path)})));
+      setPhotos(toutes.filter(pp=>!estArchivee(pp)).map(pp=>({...pp,url:db.photoUrl(pp.storage_path)})));
       setLoading(false);
     })();
-  },[]);
+  },[archivage.progres]);
 
   // Grouper les photos par fiche_id
   const parFiche={};
@@ -1824,7 +1832,12 @@ function PageStockage({fiches,onRetour}){
   async function exporter(){
     if(photosSelectionnees.length===0)return;
     setExportEnCours(true);
-    await telechargerZip(photosSelectionnees,null,"photos_archivage");
+    // un ZIP par fiche : d'une fiche à l'autre les photos portent les mêmes noms
+    for(const id of selectionIds){
+      const f=fiches.find(x=>String(x.id)===String(id));
+      if(f&&parFiche[id])await telechargerZip(parFiche[id].photos,null,nomArchive({client:f.client,de:f.de,lieu:f.materiel}));
+      await new Promise(r=>setTimeout(r,600));
+    }
     setExportEnCours(false);
   }
 
@@ -1870,6 +1883,7 @@ function PageStockage({fiches,onRetour}){
     </div>
 
     {msg&&<div style={{background:"#F0FFF4",border:"1px solid #22863A",borderRadius:8,padding:"10px 16px",marginBottom:16,fontSize:13,color:"#22863A"}}>{msg}</div>}
+    <CarteArchivage archivage={archivage} admin={admin}/>
 
     <div style={{display:"flex",gap:10,marginBottom:12,flexWrap:"wrap",alignItems:"center"}}>
       <span style={{fontSize:13,color:"#6B7280"}}>{candidates.length} dossier{candidates.length>1?"s":""} candidat{candidates.length>1?"s":""} · {selectionIds.length} sélectionné{selectionIds.length>1?"s":""} (~{estMoSel} Mo)</span>
@@ -1902,7 +1916,7 @@ function PageStockage({fiches,onRetour}){
     {selectionIds.length>0&&<div style={{position:"sticky",bottom:0,background:"#fff",borderTop:"1.5px solid #E2E6EA",padding:"14px 0",marginTop:16,display:"flex",gap:12,flexWrap:"wrap",alignItems:"center",justifyContent:"flex-end"}}>
       {!confirmSuppr?(<>
         <button onClick={exporter} disabled={exportEnCours} style={{...S.p1,background:"#22863A",opacity:exportEnCours?0.6:1}}>
-          {exportEnCours?"⏳ Export en cours…":"📥 Exporter ZIP ("+selectionIds.length+" dossier"+(selectionIds.length>1?"s":"") +")"}
+          {exportEnCours?"⏳ Export en cours…":"📥 Exporter : un ZIP par dossier ("+selectionIds.length+")"}
         </button>
         <button onClick={()=>setConfirmSuppr(true)} style={S.pDanger}>📷 Supprimer les photos ({selectionIds.length})</button>
       </>):(<div style={{background:"#FFF5F5",border:"1.5px solid #D73A49",borderRadius:10,padding:"14px 18px",width:"100%"}}>
@@ -2101,7 +2115,7 @@ function PageStats({fiches,pieces}){
 
 
 // ─── TABLEAU DE BORD ─────────────────────────────────────────────────────
-function PageDashboard({admin,clients,fiches,pieces,commandesResume,demandesMat,onDemandeMateriel,onVoirMateriel,onOuvrirFiche,onNaviguer}){
+function PageDashboard({archivage,admin,clients,fiches,pieces,commandesResume,demandesMat,onDemandeMateriel,onVoirMateriel,onOuvrirFiche,onNaviguer}){
   const largeurD=useWidth();
   const telephone=largeurD<600; // sur téléphone : raccourcis seulement, les notifications restent sur tablette et ordinateur
   const largeD=largeurD>=1100; // ordinateur : les blocs de notifications se rangent sur deux colonnes
@@ -2115,7 +2129,7 @@ function PageDashboard({admin,clients,fiches,pieces,commandesResume,demandesMat,
   useEffect(()=>{
     if(!fiches.length){setDelaisMap({});return;}
     const ids=fiches.map(f=>f.id).join(",");
-    db.get("fiche_valeurs","?fiche_id=in.("+ids+")&champ_id=in.(date_entree,delai_valeur,delai_unite,delai_date,delai_echeance,devis_necessaire,bon_commande_recu,echeance_fin,__export_nas)").then(rows=>{
+    db.get("fiche_valeurs","?fiche_id=in.("+ids+")&champ_id=in.(date_entree,delai_valeur,delai_unite,delai_date,delai_echeance,devis_necessaire,bon_commande_recu,echeance_fin)").then(rows=>{
       if(!Array.isArray(rows))return;
       const m={};
       rows.forEach(r=>{if(!m[r.fiche_id])m[r.fiche_id]={};m[r.fiche_id][r.champ_id]=r.valeur;});
@@ -2140,20 +2154,20 @@ function PageDashboard({admin,clients,fiches,pieces,commandesResume,demandesMat,
   const listeDEReco=Object.values(parDEReco);
 
   const commandesAlerte=(commandesResume?.retard||0)+(commandesResume?.aCompleter||0);
-  const fichesAExporter=fiches.filter(f=>(f.statut_chantier||"A_demonter")==="Termine"&&delaisMap[f.id]?.__export_nas!=="fait");
+  const nbAArchiver=fiches.filter(f=>f.statut_chantier==="Termine"&&archivage.attente[f.id]).length+(archivage.progres||archivage.bilan?1:0);
   const matDemandes=admin&&demandesMat?demandesMat.demandes:[];
   const nbMat=matDemandes.length;
   const nbMatRenouveler=matDemandes.filter(l=>l.type==="renouveler").length;
   const matAffichees=matDemandes.slice(0,6);
-  const rienASignaler=devisEnAttente.length===0&&fichesUrgentes.length===0&&fichesRapides.length===0&&listeDEReco.length===0&&commandesAlerte===0&&fichesAExporter.length===0&&nbMat===0&&stockBas.length===0&&!(admin&&alertesCmd.lignes.length>0);
+  const rienASignaler=devisEnAttente.length===0&&fichesUrgentes.length===0&&fichesRapides.length===0&&listeDEReco.length===0&&commandesAlerte===0&&nbAArchiver===0&&nbMat===0&&stockBas.length===0&&!(admin&&alertesCmd.lignes.length>0);
 
   async function exporterFiche(f){
     setExportBusy(f.id);
     try{
       const d=await chargerPourExport(f);
-      await telechargerZip(d.photos,d.valeurs,(f.de||"fiche")+"_"+(f.client||""),d.opts);
+      await telechargerZip(d.photos,d.valeurs,nomArchive({client:d.valeurs.client,de:d.valeurs.de,lieu:d.valeurs.materiel_lieu}),d.opts);
       await db.upsert("fiche_valeurs",{fiche_id:f.id,champ_id:"__export_nas",valeur:"fait"},"fiche_id,champ_id");
-      setDelaisMap(p=>({...p,[f.id]:{...p[f.id],__export_nas:"fait"}}));
+      await archivage.rafraichir();
     }catch(e){}
     setExportBusy(null);
   }
@@ -2163,7 +2177,7 @@ function PageDashboard({admin,clients,fiches,pieces,commandesResume,demandesMat,
     setExportBusy(f.id);
     try{
       await db.upsert("fiche_valeurs",{fiche_id:f.id,champ_id:"__export_nas",valeur:"fait"},"fiche_id,champ_id");
-      setDelaisMap(p=>({...p,[f.id]:{...p[f.id],__export_nas:"fait"}}));
+      await archivage.rafraichir();
     }catch(e){}
     setExportBusy(null);
   }
@@ -2274,18 +2288,7 @@ function PageDashboard({admin,clients,fiches,pieces,commandesResume,demandesMat,
       <button onClick={()=>onNaviguer("commandes")} style={{...S.p1,fontSize:12,padding:"6px 14px"}}>📦 Voir le suivi des commandes →</button>
     </>)}
 
-    {fichesAExporter.length>0&&section("📦 Fiches terminées à exporter ("+fichesAExporter.length+")","#0D9488","#F0FDFA",<>
-      <div style={{fontSize:12,color:"#6B7280",marginBottom:8}}>Téléchargez le ZIP puis déposez-le sur le NAS depuis l'ordinateur. Si c'est déjà fait, touchez « Déjà fait » pour retirer la fiche de cette liste.</div>
-      {fichesAExporter.map(f=>(
-        <div key={f.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,background:"#fff",border:"1px solid #99F6E4",borderRadius:6,padding:"8px 10px",marginBottom:6}}>
-          <div style={{fontSize:12,minWidth:0}}><strong>{f.de}</strong> — {f.client||"—"}</div>
-          <div style={{display:"flex",gap:6,flexWrap:"wrap",justifyContent:"flex-end"}}>
-            <button onClick={()=>dejaExporte(f)} disabled={exportBusy===f.id} style={{...S.p2,fontSize:11,padding:"5px 10px",whiteSpace:"nowrap",opacity:exportBusy===f.id?0.6:1}}>✓ Déjà fait</button>
-            <button onClick={()=>exporterFiche(f)} disabled={exportBusy===f.id} style={{...S.p1,fontSize:11,padding:"5px 10px",whiteSpace:"nowrap",opacity:exportBusy===f.id?0.6:1}}>{exportBusy===f.id?"⏳ …":"📦 Exporter en ZIP"}</button>
-          </div>
-        </div>
-      ))}
-    </>)}
+    <SectionArchivage archivage={archivage} admin={admin} fiches={fiches} section={section} onExporter={exporterFiche} onDejaExporte={dejaExporte} occupeExport={exportBusy}/>
     </div>}
   </div>);
 }
@@ -3218,6 +3221,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       <h2 style={{fontSize:20,fontWeight:700,margin:0}}>📧 Rapport client — {v.client||"—"} / {v.de||"—"}</h2>
       <button style={S.p2} onClick={onRetour}>← Retour</button>
     </div>
+    {photos.some(estArchivee)&&<div style={{...S.alert,marginBottom:14,background:"#F0FDFA",borderColor:"#0D9488",color:"#0F766E"}}>📦 Des photos de cette fiche sont archivées : ouvrez la fiche et touchez « Ramener les photos » avant de faire le rapport.</div>}
 
     {!ficheId&&<div style={{...S.alert,marginBottom:14}}>⚠ Enregistrez au moins une étape de la fiche avant de remplir le rapport.</div>}
     {saved&&<div style={S.ok}>✅ Rapport enregistré.</div>}
@@ -3514,6 +3518,7 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
       <h2 style={{fontSize:20,fontWeight:700,margin:0}}>📧 Rapport client cheminée — {v.client||"—"} / {v.de||"—"}</h2>
       <button style={S.p2} onClick={onRetour}>← Retour</button>
     </div>
+    {photos.some(estArchivee)&&<div style={{...S.alert,marginBottom:14,background:"#F0FDFA",borderColor:"#0D9488",color:"#0F766E"}}>📦 Des photos de cette fiche sont archivées : ouvrez la fiche et touchez « Ramener les photos » avant de faire le rapport.</div>}
     {saved&&<div style={S.ok}>✅ Rapport enregistré.</div>}
     {data.termine==="Oui"&&<div style={{...S.ok,background:"#F0FFF4",border:"1.5px solid #22863A",color:"#1B6B2E",fontWeight:700}}>✅ Rapport enregistré et terminé{/^d{4}-d{2}-d{2}$/.test(data.termine_le||"")?" le "+new Date(data.termine_le+"T00:00:00").toLocaleDateString("fr-FR"):""}</div>}
     <div style={{...S.card,border:"1.5px solid #1B4F8A"}}>
@@ -4341,6 +4346,7 @@ const onChange=useCallback((id,val)=>setV(p=>{
     <div style={{padding:"16px 16px 0"}}>
       {flash==="saved_partiel"&&<div style={{...S.ok,background:"#EEF4FF",color:"#1B4F8A",border:"1px solid #D6E4F7"}}>💾 Données sauvegardées.</div>}{flash!==null&&flash!=="saved_partiel"&&<div style={S.ok}>✅ Étape "{etapesActives[flash]}" enregistrée.</div>}{offreGarde&&<div style={{...S.info,flexWrap:"wrap",justifyContent:"space-between"}}><span>📄 Entrée validée : imprimez la page de garde (une feuille A4) pour le dossier papier.</span><span style={{display:"flex",gap:8}}><button type="button" style={{...S.p1,fontSize:12,padding:"6px 12px"}} onClick={imprimerPageDeGarde}>🖨 Imprimer la page de garde</button><button type="button" style={{...S.p2,fontSize:12,padding:"6px 10px"}} onClick={()=>setOffreGarde(false)} aria-label="Fermer">✕</button></span></div>}
       {erreur&&<div style={{...S.alert,marginBottom:14}}>{erreur}</div>}
+      {ficheId&&<BandeauArchive photos={photos} ficheId={ficheId} zip={v.__archive_zip} onRamene={async()=>{const rows=await db.get("fiche_photos","?fiche_id=eq."+ficheId+"&order=created_at");if(Array.isArray(rows))setPhotos(rows.map(p=>({...p,url:db.photoUrl(p.storage_path)})));}}/>}
       {avisRail&&<div style={{...S.alert,marginBottom:14,background:"#FFF8E1",borderColor:"#E8720C",color:"#8A4B00"}}>⚠ {avisRail}</div>}
       {etapesActives.map((nom,i)=><SectionEtape key={nom} nom={nom} idx={i} total={etapesActives.length} actif={actif} pret={chargeFini} validees={validees} v={v} nr={!!nrMap[i]} onChange={onChange} onNR={()=>onChange(cleNr(nom),v[cleNr(nom)]==="Oui"?"Non":"Oui")} onValider={()=>save(i)} onSauvegarder={()=>savePartiel(i)} onEnregistrerEtape={()=>enregistrerModifs(nom)} onAutoSaveChamp={onAutoSaveChamp} sessionTech={sessionTech} techs={techs} clients={clients} onAddClient={onAddClient} saving={saving} ficheId={ficheId} cheminBase={chem.chemin} categories={categoriesDuType(categories,typeMateriel)} photos={photos} onPhotoAdded={onPhotoAdded} onPhotoRemoved={onPhotoRemoved} champsSource={champsActifs} onPageDeGarde={i===0?imprimerPageDeGarde:null}/>)}
 
@@ -7159,6 +7165,8 @@ export default function App(){
   useEffect(()=>{if(moi&&!pageAutorisee(page,role))setPage(role==="maintenance"?"maintenance":"dashboard");},[role,page,moi]);
   // la liste des fiches sert aussi au tableau de bord et à l'onglet Rapport : on la charge dès l'ouverture de l'appli
   useEffect(()=>{db.get("fiches","?order=created_at.desc").then(d=>{if(Array.isArray(d))setFiches(prev=>prev.length?prev:d);}).catch(()=>{});},[]);
+  const archivage=useArchivage({actif:!!moiId&&!MODE_POSTE&&role!=="maintenance"&&role!=="commercial",
+    clefTerminees:fiches.filter(f=>f.statut_chantier==="Termine").map(f=>f.id).join(","),preparer:preparerArchive,estPrise:estFichePrise});
   useEffect(()=>{
     if(!moiId)return undefined;
     const verifier=()=>{verifierResumeQuotidien();verifierResumeCommercial();};
@@ -7268,7 +7276,7 @@ export default function App(){
       }}
       rapports={{champsDe:champsRapportListe,categories:(categories||[]).map(c=>c.nom).filter(Boolean),fiches:fiches,apercu:apercuRapportMaintenance,preparer:(type,ficheId)=>preparerRapport(ficheId,type,null)}}
       rendreApercu={(liste,etape)=><div>{liste.map(c=><UnChamp key={c.id} c={c} v={{}} onChange={()=>{}} techs={techs} clients={clients} onAddClient={()=>{}} ficheId={null} cheminBase="" photos={[]} onPhotoAdded={()=>{}} onPhotoRemoved={()=>{}} etape={etape}/>)}</div>}/>}
-    {page==="dashboard"&&role!=="maintenance"&&(commercial?<DashboardCommercial suivi={suivi} items={navItems} onNaviguer={setPage} clients={clients}/>:<PageDashboard admin={admin} clients={clients} fiches={fiches} pieces={pieces} commandesResume={commandesResume} demandesMat={demandesMat} onDemandeMateriel={()=>ouvrirDemande("dashboard")} onVoirMateriel={voirMaterielCommandes} onOuvrirFiche={f=>{setFicheOuverte(f);setPage("fiche");}} onNaviguer={setPage}/>)}
+    {page==="dashboard"&&role!=="maintenance"&&(commercial?<DashboardCommercial suivi={suivi} items={navItems} onNaviguer={setPage} clients={clients}/>:<PageDashboard archivage={archivage} admin={admin} clients={clients} fiches={fiches} pieces={pieces} commandesResume={commandesResume} demandesMat={demandesMat} onDemandeMateriel={()=>ouvrirDemande("dashboard")} onVoirMateriel={voirMaterielCommandes} onOuvrirFiche={f=>{setFicheOuverte(f);setPage("fiche");}} onNaviguer={setPage}/>)}
     {page==="accueil"&&<EcritureAtelier><PageAccueil fiches={fiches} setFiches={setFiches} categories={categories} onNew={()=>askIdent(t=>{setSessionTech(t);setPage("choix");})} onOpen={f=>{setFicheOuverte(f);setPage("fiche");}} onApercu={f=>{setOuvrirApercu(true);setFicheOuverte(f);setPage("fiche");}} onStatutChange={onStatutChange} onDupliquer={dupliquerFiche}/></EcritureAtelier>}
     {page==="choix"&&<EcritureAtelier><PageChoix onChoisir={m=>{if(m!=="Moteur"&&m!=="Pompe"&&m!=="Moto-réducteur"&&m!=="Ventilateur"&&m!=="Autre"&&m!==TYPE_CHEMINEE){alert("Bientôt disponible.");return;}setFicheOuverte(null);setTypeMat(m);setPage("fiche");}} onRetour={()=>{setPage(retourFiche);setRetourFiche("accueil");}}/></EcritureAtelier>}
     {page==="fiche"&&<EcritureAtelier><PageFiche key={"fiche-"+cleFiche} onReouvrir={reouvrirFiche} ficheInit={ficheOuverte} typeMateriel={ficheOuverte?.type_materiel||typeMat} sessionTech={sessionTech||"—"} techs={techs} clients={clients} onAddClient={onAddClient} categories={categories} onRetour={()=>{setPage(retourFiche);setRetourFiche("accueil");setFicheOuverte(null);}} onFicheUpdated={onFicheUpdated} ouvrirApercu={ouvrirApercu} onClearApercu={()=>setOuvrirApercu(false)} onOpenRapport={id=>{setRapportFicheId(id);setPage("rapport");}} onOuvrirCommandes={SUIVI_COMMANDES?()=>setPage("commandes"):null} seedValeurs={seedValeurs} onSeedConsumed={()=>setSeedValeurs(null)}/></EcritureAtelier>}
@@ -7279,7 +7287,7 @@ export default function App(){
       ?<PageMateriel pieces={pieces} setPieces={setPieces} demandesMat={demandesMat} onDemandeMateriel={()=>ouvrirDemande("suivi")} fiches={fiches} onFicheUpdated={onFicheUpdated}/>
       :<PageMesDemandes techs={techs} sessionTech={sessionTech} onDemandeMateriel={()=>ouvrirDemande("suivi")} pieces={pieces} fiches={fiches}/>)}
     {page==="chantier"&&<EcritureAtelier><PageChantier fiches={fiches} techs={techs} clients={clients} onAddClient={onAddClient} categories={categories} sessionTech={sessionTech} onOuvrirAtelier={ouvrirAtelierDepuisChantier} onMaterielMaj={demandesMat.recharger}/></EcritureAtelier>}
-    {page==="stockage"&&<PageStockage fiches={fiches} onRetour={()=>setPage("accueil")}/>}
+    {page==="stockage"&&<PageStockage fiches={fiches} archivage={archivage} admin={admin} onRetour={()=>setPage("accueil")}/>}
     {page==="commandes"&&SUIVI_COMMANDES&&<PageCommandes fiches={fiches} onOuvrirFiche={f=>{setFicheOuverte(f);setPage("fiche");}} onResume={setCommandesResume} demandesMat={demandesMat} vueInitiale={vueCommandesInit} onVueConsommee={()=>setVueCommandesInit(null)} onDemandeMateriel={()=>ouvrirDemande("commandes")}/>}
     {page==="demande"&&(demandesMat.disponible===false
       ?<PageActivationMateriel onRetour={()=>setPage(origineDemande)} onVerifier={demandesMat.recharger}/>

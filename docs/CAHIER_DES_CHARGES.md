@@ -36,7 +36,7 @@ Un téléphone qui affiche la page dézoomée ou décalée = régression majeure
 - Une règle globale `@media (pointer: coarse)` agrandit boutons et champs (≈ 44-47 px) sur écran tactile : en tenir compte pour tout élément placé dans l'en-tête ou dans une ligne serrée.
 - Fiche chantier/atelier : champs courts rangés par deux seulement à partir de 600 px (`grilleCols`, `useWidth`) ; une colonne en dessous.
   Colonnes de cartes : 1 colonne < 600 px, 2 colonnes de 600 à 899 px, le nombre prévu au-delà.
-- **Tableau de bord** : sur téléphone (moins de 600 px) seuls le bouton « Matériel à commander » et les raccourcis s'affichent ; les notifications (matériel, fiches urgentes, à faire rapidement, devis en attente, commandes, fiches à exporter) s'affichent sur tablette et ordinateur. Dans « Fiches terminées à exporter », chaque fiche a un bouton « Déjà fait » qui la retire de la liste sans télécharger (même marqueur que l'export).
+- **Tableau de bord** : sur téléphone (moins de 600 px) seuls le bouton « Matériel à commander » et les raccourcis s'affichent ; les notifications (matériel, fiches urgentes, à faire rapidement, devis en attente, commandes, photos à archiver) s'affichent sur tablette et ordinateur. Les fiches terminées en attente sont dans « 📦 Photos à archiver » (voir 5 quinquies).
 - Pas de texte coupé sans solution (retour à la ligne, défilement dans son propre bloc ou points de suspension).
 
 ### Contrôle avant chaque livraison (obligatoire pour toute modification visible)
@@ -177,7 +177,19 @@ Ces champs s'ajoutent aux définitions du code avant la configuration de la Main
 - **Retour en arrière** demandé possible « si c'est galère » : `REDUCTION_ACTIVE = false`. Les photos déjà envoyées restent réduites.
 - **Anciennes photos réduites le 24/12/2026** (netteté validée par l'utilisateur, demande « mets toutes les photos dans ce format ») : 469 photos remplacées au même emplacement, stockage passé de 1 617 Mo à 164 Mo. Les originaux sont sur le PC de l'atelier, `Bureau\sauvegardes-pmv\photos-originales-2026-12-24` (hors dépôt).
 - **Compteur de stockage** (bouton « 📦 » et page « Gérer », 24/12/2026) : estimation à **0,3 Mo par photo** (au lieu de 1,5), sur le nombre exact de photos, y compris au-delà de 1 000.
-- Envisagé ensuite, pas décidé ni codé : rangement automatique sur le NAS dans un dossier `Appli`, avec les mêmes noms de dossiers que dans l'appli.
+- Le rangement sur le NAS est traité au 5 quinquies.
+
+## 5 quinquies. Archivage des photos des fiches atelier terminées (demande du 24/12/2026 ; `src/archivePhotos.js` logique, `src/Archivage.js` écrans)
+
+- **Quand** : une semaine (`DELAI_JOURS = 7`) après le passage en « Terminé ». La date est notée à la première ouverture de l'appli qui voit la fiche terminée ; elle est oubliée si la fiche quitte « Terminé ». **Fiches chantier non concernées.**
+- **Quoi** : un ZIP `Client_DE_Lieu.zip` par fiche (« Lieu » = « Matériel / Identification lieux »), rangé à plat dans le dossier choisi (`Photos appli`, sur le NAS) : les photos, `photos.json` (sert au retour) et la fiche HTML avec les photos visibles dedans. Un ZIP existant n'est jamais écrasé (« (2) »). Le redispatch dans les dossiers du NAS reste fait à la main.
+- **Sécurité** : le ZIP est relu en entier dans le dossier avant toute suppression ; une photo impossible à télécharger ou un ZIP incomplet → rien n'est supprimé. Seuls les **fichiers des photos** sont retirés ; la fiche et toutes ses données restent, et chaque photo garde sa place (« Photo archivée », stockée `archive:<taille>:<chemin>`). Un fichier encore utilisé par une autre fiche est gardé. Une fiche en cours de modification est reportée.
+- **Où ça se fait** : tout seul quand l'appli est ouverte sur le **PC de l'atelier** (Chrome ou Edge), dossier choisi **une seule fois** par l'administrateur (le navigateur peut redemander l'autorisation d'un clic). Vérifié à l'ouverture puis toutes les heures. Pas pour les profils Commercial et Maintenance.
+- **Fiches déjà terminées à la mise en service** (et celles dont une photo était déjà introuvable) : « à lancer à la main » par l'administrateur, une par une ou toutes ensemble.
+- **Retour** : sur la fiche, « ⬆ Ramener les photos » → choisir son ZIP, où qu'il soit rangé (ou les photos elles-mêmes, reconnues par leur nom et leur taille). Si une nouvelle photo a pris la place entre-temps, elle n'est pas écrasée. Les photos repartent une semaine plus tard.
+- **Sur les autres appareils** (dossier non choisi) : « 📥 Exporter en ZIP » à la main, sans suppression ; « ✓ Déjà fait » seulement pour une fiche sans photo.
+- **Rapports client** : un avertissement s'affiche si des photos de la fiche sont archivées (les ramener avant de générer le rapport). Les photos ajoutées directement dans un rapport ne sont pas archivées.
+- **Page « Gérer »** : dossier choisi sur cet ordinateur ; l'export manuel fait **un ZIP par dossier** (auparavant un seul ZIP, où les photos de même nom s'écrasaient).
 
 ## 6. Fiche Chantier
 

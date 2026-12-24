@@ -101,13 +101,15 @@ if (fetchNatif) {
   // retour sur l'appli après une longue veille : on renouvelle tout de suite si le jeton arrive à sa fin
   document.addEventListener("visibilitychange", () => { if (!document.hidden && session && session.expires_at * 1000 - Date.now() < 300000) rafraichir().catch(() => {}); });
 }
+// image affichée à la place d'une photo partie dans un ZIP d'archive (voir archivePhotos.js)
+const PHOTO_ARCHIVEE="data:image/svg+xml;charset=utf-8,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#E5E7EB"/><text x="200" y="140" font-family="Arial" font-size="54" text-anchor="middle">📦</text><text x="200" y="200" font-family="Arial" font-size="28" fill="#4B5563" text-anchor="middle">Photo archivée</text></svg>');
 export const db = {
   async get(t,p=""){try{const r=await fetch(SUPA_URL+"/rest/v1/"+t+p,{headers:{...H,"Prefer":"return=representation"}});return r.json();}catch(e){return[];}},
   async post(t,b){try{const r=await fetch(SUPA_URL+"/rest/v1/"+t,{method:"POST",headers:{...H,"Prefer":"return=representation"},body:JSON.stringify(b)});return r.json();}catch(e){return null;}},
   async patch(t,p,b){try{const r=await fetch(SUPA_URL+"/rest/v1/"+t+p,{method:"PATCH",headers:{...H,"Prefer":"return=representation"},body:JSON.stringify(b)});return r.json();}catch(e){return null;}},
   async del(t,p){try{await fetch(SUPA_URL+"/rest/v1/"+t+p,{method:"DELETE",headers:H});}catch(e){}},
-  async uploadPhoto(path,file){const envoi=await reduirePhoto(file);const r=await fetch(SUPA_URL+"/storage/v1/object/photos/"+path,{method:"POST",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY,"Content-Type":envoi.type,"x-upsert":"true"},body:envoi});if(!r.ok){const e=await r.text();throw new Error(e);}return true;},
-  photoUrl(path){return SUPA_URL+"/storage/v1/object/public/photos/"+path;},
+  async uploadPhoto(path,file,brute){const envoi=brute?file:await reduirePhoto(file);const r=await fetch(SUPA_URL+"/storage/v1/object/photos/"+path,{method:"POST",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY,"Content-Type":envoi.type,"x-upsert":"true"},body:envoi});if(!r.ok){const e=await r.text();throw new Error(e);}return true;},
+  photoUrl(path){if(/^archive:/.test(String(path||"")))return PHOTO_ARCHIVEE;return SUPA_URL+"/storage/v1/object/public/photos/"+path;},
   async deleteFile(path){try{await fetch(SUPA_URL+"/storage/v1/object/photos/"+path,{method:"DELETE",headers:{"apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY}});}catch(e){}},
   async upsert(table,body,conflict){
     const r=await fetch(SUPA_URL+"/rest/v1/"+table+"?on_conflict="+conflict,{method:"POST",headers:{"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY,"Prefer":"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(body)});
