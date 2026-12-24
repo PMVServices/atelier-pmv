@@ -1689,17 +1689,20 @@ function ApercuFiche({v,photos,statutChantier,commentaires,pieces,nrMap,champsDa
 
 
 // ─── STOCKAGE SUPABASE ──────────────────────────────────────────────────
+// Poids moyen d'une photo réduite (mesuré le 24/12/2026 : 164 Mo pour 518 photos ; avant la réduction, l'appli comptait 1,5 Mo).
+const MO_PAR_PHOTO=0.3;
+function estimerMo(nb){return nb?Math.max(1,Math.round(nb*MO_PAR_PHOTO)):0;}
 async function getStorageUsage(){
   try{
     const SUPA_URL="https://pupbzngvudprcweukuoi.supabase.co";
     const SUPA_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1cGJ6bmd2dWRwcmN3ZXVrdW9pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIxODY3NDAsImV4cCI6MjA5Nzc2Mjc0MH0.jn025v42M3qNpAKfvy49cdCySBdTqwRz99b1EfaKYoo";
-    const r=await fetch(`${SUPA_URL}/rest/v1/fiche_photos?select=storage_path`,{headers:{"apikey":SUPA_KEY,"Authorization":`Bearer ${SUPA_KEY}`}});
-    const photos=await r.json();
-    if(!Array.isArray(photos))return null;
-    // Estimation: moyenne 1.5 Mo par photo
-    const estMo=photos.length*1.5;
+    // Nombre exact de photos, sans charger les lignes (une lecture s'arrête à 1 000) : il est dans l'en-tête « content-range ».
+    const r=await fetch(`${SUPA_URL}/rest/v1/fiche_photos?select=storage_path`,{method:"HEAD",headers:{"apikey":SUPA_KEY,"Authorization":`Bearer ${SUPA_KEY}`,"Prefer":"count=exact"}});
+    const nb=r.ok?Number((r.headers.get("content-range")||"").split("/")[1]):NaN;
+    if(!Number.isFinite(nb))return null;
+    const estMo=estimerMo(nb);
     const pct=Math.round((estMo/1024)*100);
-    return {nbPhotos:photos.length,estMo:Math.round(estMo),pct:Math.min(pct,100)};
+    return {nbPhotos:nb,estMo,pct:Math.min(pct,100)};
   }catch(e){return null;}
 }
 
@@ -1746,10 +1749,18 @@ function PageStockage({fiches,onRetour}){
   const CINQ_MOIS=5*30*24*60*60*1000;
 
   useEffect(()=>{
-    db.get("fiche_photos","?select=*&order=created_at").then(p=>{
-      if(Array.isArray(p))setPhotos(p.map(pp=>({...pp,url:db.photoUrl(pp.storage_path)})));
+    (async()=>{
+      // lecture par paquets : la base ne rend pas plus de 1 000 lignes à la fois
+      const toutes=[];
+      for(let debut=0;;debut+=1000){
+        const p=await db.get("fiche_photos","?select=*&order=created_at&limit=1000&offset="+debut);
+        if(!Array.isArray(p))break;
+        toutes.push(...p);
+        if(p.length<1000)break;
+      }
+      setPhotos(toutes.map(pp=>({...pp,url:db.photoUrl(pp.storage_path)})));
       setLoading(false);
-    });
+    })();
   },[]);
 
   // Grouper les photos par fiche_id
@@ -1773,8 +1784,8 @@ function PageStockage({fiches,onRetour}){
   function toutDeselectionner(){setSelection({});}
   const selectionIds=Object.keys(selection).filter(id=>selection[id]);
   const photosSelectionnees=selectionIds.flatMap(id=>parFiche[id]?.photos||[]);
-  const estMoTotal=Math.round(photos.length*1.5);
-  const estMoSel=Math.round(photosSelectionnees.length*1.5);
+  const estMoTotal=estimerMo(photos.length);
+  const estMoSel=estimerMo(photosSelectionnees.length);
 
   async function exporter(){
     if(photosSelectionnees.length===0)return;
@@ -1850,7 +1861,7 @@ function PageStockage({fiches,onRetour}){
           <span style={{fontSize:11,marginLeft:8,color:"#9CA3AF"}}>{f.materiel||""}</span>
         </div>
         <span style={{fontSize:11,fontWeight:600,padding:"2px 8px",borderRadius:20,background:raison.bg,color:raison.color}}>{raison.label}</span>
-        <span style={{fontSize:12,color:"#6B7280"}}>📷 {nb} photo{nb>1?"s":""} (~{Math.round(nb*1.5)} Mo)</span>
+        <span style={{fontSize:12,color:"#6B7280"}}>📷 {nb} photo{nb>1?"s":""} (~{estimerMo(nb)} Mo)</span>
       </div>);
     })}
 
