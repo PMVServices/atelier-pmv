@@ -49,7 +49,7 @@ import VueReception, {PiecesDesFiches, piecesAttendues, useDemandesCommandees} f
 import {controleVibration} from "./vibrations";
 import {messageSeuil} from "./seuils";
 import ProgrammerAgenda, {SynchroAgenda} from "./ProgrammerAgenda";
-import {champsDelai, echeanceDe, echeanceActive, echeanceFixe, joursOuvresRestants, CASES_DELAI, dateIso} from "./delai";
+import {champsDelai, echeanceDe, echeanceActive, echeanceFixe, joursOuvresRestants, CASES_DELAI, dateIso, attendDevis} from "./delai";
 import {lireAgenda, libTravail, titreEvenement, modifierAgenda as modifierAgendaGoogle} from "./googleAgenda";
 import {qteEff, miniEff, maxiEff, estPrincipal, libelleGroupe} from "./stockGroupes";
 
@@ -100,7 +100,7 @@ const ETAPE_DECLENCHE_DEVIS={
 };
 // Étape de suivi devis/commande, insérée dynamiquement juste après l'étape ci-dessus
 // uniquement quand "Devis / bon de commande nécessaire avant remontage ?" = Oui.
-// Tant que les 3 cases ne sont pas toutes cochées, la fiche reste en "Devis" ;
+// Tant que les 3 cases ne sont pas toutes cochées, la fiche reste en "Devis" (ou « Devis envoyé ») ;
 // dès qu'elles le sont, elle passe automatiquement en "À remonter".
 const ETAPE_SUIVI_DEVIS="Suivi devis et commande";
 const CHAMPS_SUIVI_DEVIS=[
@@ -4200,7 +4200,7 @@ const onChange=useCallback((id,val)=>setV(p=>{
         await rattacherPhotos(fid);
       }else{
         vf=await reprendreSuivi(fid,v);
-        const passeARemonter=suiviDevisComplet(vf)&&statutChantier==="Devis";
+        const passeARemonter=suiviDevisComplet(vf)&&attendDevis(statutChantier,STATUTS_CHANTIER);
         // des pièces commandées sont encore attendues : « En commande » plutôt que « À remonter »
         const colonne=passeARemonter&&(await lirePieces(fid).catch(()=>[])).some(attendue)?"En_commande":"A_remonter";
         const patchSC=passeARemonter?{statut_chantier:colonne}:{};
@@ -4275,7 +4275,7 @@ const onChange=useCallback((id,val)=>setV(p=>{
       if(fid)vf=await reprendreSuivi(fid,vf);
       let newSC=scCourant;
       if(declencheDevis&&scCourant==="A_demonter")newSC=vf.devis_necessaire==="Non"?"A_remonter":"Devis";
-      if(suiviDevisComplet(vf)&&scCourant==="Devis")newSC="A_remonter";
+      if(suiviDevisComplet(vf)&&attendDevis(scCourant,STATUTS_CHANTIER))newSC="A_remonter";
       // des pièces commandées sont attendues : la fiche qui avance (ou dont le devis vient d'être accepté) attend en « En commande »
       if(fid&&(newSC!==scCourant||etapesActives[idx]===ETAPE_SUIVI_DEVIS)){const p=await lirePieces(fid).catch(()=>[]);if(p.some(attendue)&&peutPasserEnCommande(newSC,vf))newSC="En_commande";}
       if(!fid){

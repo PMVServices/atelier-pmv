@@ -48,6 +48,9 @@ export function echeanceDe(v) {
 //  - fiche déjà plus loin que « Devis envoyé » sans date de fin (fiches d'avant ce changement) : la date unique reste sa date de fin.
 // statuts : la liste ordonnée des statuts du planning [{id,label}] (celle de la Maintenance comprise) ; renvoie {date, phase: "devis" | "fin"} ou null
 const sansAccent = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+// La fiche attend-elle la réponse au devis ? « Devis à taper » ou « Devis envoyé » (colonne de la Maintenance, repérée par son nom) :
+// de l'une comme de l'autre, le suivi devis complet la fait passer en « À remonter » (demande du 24/12/2026).
+export const attendDevis = (statut, statuts) => statut === "Devis" || (statuts || []).some((s) => s.id === statut && sansAccent(s.label) === "devisenvoye");
 export function echeanceActive(v, statut, statuts) {
   v = v || {};
   const base = echeanceDe(v);
