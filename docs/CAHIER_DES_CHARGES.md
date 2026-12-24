@@ -161,6 +161,7 @@ Ces champs s'ajoutent aux définitions du code avant la configuration de la Main
   - Mécanique pompe au démontage : roulement avant pompe et arrière pompe, s'ils existent ;
   - Essais après remontage : « Matériel fini ».
   - Une photo déjà prise dans la catégorie, à n'importe quelle étape, suffit. Les catégories « … pompe » ne sont proposées que sur les fiches Pompe. Une étape validée avant ce changement n'est pas rebloquée. Cheminée : aucune nouvelle photo.
+- **Catégorie de photos « Boîte à bornes »** (demande du 24/12/2026), proposée dans les photos d'étape, **non obligatoire**.
 - **Dates dans les rapports** : « Date de réception » (la date d'entrée de la fiche) et « Date de fin des travaux » en tête de tous les rapports. La date de fin (`date_fin_travaux`) est posée à la validation de l'étape de remontage (Contrôle qualité si la fiche n'en a pas), conservée ensuite et modifiable sur la fiche ; fiches plus anciennes : reprise de l'historique de validation.
 
 ## 5 ter. Portées hors tolérance, usinage et observations par étape (demande du 23/12/2026 ; `src/tolerances.js`, `src/demandesFiche.js`)
@@ -187,7 +188,7 @@ Ces champs s'ajoutent aux définitions du code avant la configuration de la Main
 - N° de chantier = N° DE, un seul champ, rangé à côté du Client.
 - 4 étapes : Informations générales → Identification équipement (se termine par la case « Entretien en atelier » pour Pompe / Moteur / Moto-réducteur) → Matériel → Manutention & Observations.
 - Étape Matériel : lignes catégorie · désignation × quantité avec 3 états : **À renouveler**, **À commander**, **Utilisé, à ne pas renouveler**. Même sélecteur de catégories que l'assistant « Matériel à commander » (`ChoixMateriel`) + scan d'étiquette QR.
-- À l'enregistrement, les lignes « à renouveler » et « à commander » partent automatiquement dans l'onglet Matériel (`synchroniserMaterielChantier`, demande `ch-<id fiche>`, sans doublon, sans modifier une ligne déjà commandée, sans mail).
+- À l'enregistrement, les lignes « à renouveler » et « à commander » partent automatiquement dans l'onglet Matériel (`synchroniserMaterielChantier`, demande `ch-<id fiche>`, sans doublon, sans modifier une ligne déjà commandée). Les **nouvelles** lignes envoient le mail de demande de pièces (§ 9).
 - Imprimé groupé par état.
 
 ## 6 bis. Rapport client (Word et PDF)
@@ -329,6 +330,20 @@ Modèles : « Rapport DV0040 » (cheminée IMATEQ) et « Rapport DV0044 » (chem
 
 ## 7. Matériel à commander
 
+### Demande de pièces et suivi jusqu'à la réception (demande du 24/12/2026 ; `src/suiviPieces.js`, `src/Reception.js`)
+
+« Une demande de pièces puis son suivi, sans gestion de stock en plus. » **Remplace ce que le point sur les fiches atelier ci-dessous dit du décompte et des alertes de stock** (stock en pause, § 8).
+
+- **Sur la fiche** : quatre choix par pièce, **« Pris du stock » en premier** (le plus fréquent) ; proposé d'office si la pièce est notée en rayon, sinon « À commander ». Chaque choix est **enregistré tout de suite** (plus de bouton « Enregistrer » dans la section).
+- **À la validation d'une étape** (et après modification d'une étape validée), la fenêtre **« 🔧 Pièces à prévoir »** fait confirmer les pièces détectées nouvelles ou modifiées.
+- **Demande** (« À commander » sur une fiche, « Faire une demande », fiche chantier) : **mail immédiat** à l'administrateur (un par envoi) et pastille rouge sur Matériel.
+- **Commandé** : la pièce passe « En commande » ; la fiche passe dans la colonne **« En commande »** du Planning, sauf si le devis n'est pas accepté (« ⚠ Devis pas encore accepté » est alors affiché sur la ligne) ou si la fiche est à démonter, en peinture, en rapport ou close. « Matériel en commande » et la date de commande sont cochés sur la fiche.
+- **Onglet « 📬 En commande »** de Matériel : « ✓ Reçu », « ✓ Tout reçu », « ↩ » (remettre à commander), derniers reçus avec annulation. Quand **toutes** les pièces d'une fiche sont reçues : « Matériel reçu » est coché et la fiche repasse **« À remonter »** (sauf pièce chez Perron). **Le stock n'est pas touché.**
+- Une pièce en commande ou reçue est verrouillée sur la fiche. Les fiches Terminées ou Abandonnées n'apparaissent pas dans « En commande ».
+- Le technicien voit l'état (« 📦 Commandé », « ✅ Reçu ») dans « Mes demandes », pièces des fiches comprises. Aperçu / PDF : rubriques à commander, en commande, reçu, déjà commandé, pris du stock.
+
+### Le reste
+
 - Onglet « Matériel » unique ; chaque groupe affiche son origine : Demande / Stock / Fiche chantier / Fiche atelier (selon le préfixe de `demande_id` : `ch-`, `stock-`, sinon assistant).
 - Assistant de demande : catégories Roulements / Garniture / Joints / Paliers / Condensateurs / Outils / Autre, avec scan d'étiquette QR (caméra ; iPhone = QR uniquement). Code inconnu → texte libre (catégorie Autre).
 - Suivi des commandes fournisseurs **désactivé** (`SUIVI_COMMANDES=false`) : ne pas supprimer le code, l'onglet s'appelle « À commander ».
@@ -336,6 +351,8 @@ Modèles : « Rapport DV0040 » (cheminée IMATEQ) et « Rapport DV0044 » (chem
 - **Matériel des fiches atelier ↔ stock ↔ commandes** (section « 🔧 Matériel utilisé » de la fiche, `SectionMaterielCommander` dans `App.js` ; `src/stockLien.js`) : chaque pièce détectée ou ajoutée a **quatre choix** : **À commander** (statut `A_recommander`, va dans « Matériel à commander » avec les compteurs, le tableau de bord et le mail du matin), **Déjà commandé** (`Deja_commande` : gardée dans le matériel utilisé, **jamais** à commander ni comptée), **Pris du stock** (`Pris_stock`) ou **Ignorer** (rien d'enregistré). **Pris du stock** : si la référence est trouvée dans le stock (roulements et garnitures mécaniques ; « 6217 C3 » et « 6217 ZZ C3 » interchangeables), **1 pièce est décomptée** à l'enregistrement par un mouvement de stock `sortie` (chantier = N° DE, commentaire repère « Fiche atelier DE0000 : <pièce> », opérateur = personne connectée) ; **enregistrer plusieurs fois ne décompte jamais deux fois** (le repère est relu) ; changer le choix, ignorer ou retirer la pièce la **remet au stock** (mouvement `annulation`). Sans référence trouvée (joints, bobinage…), c'est une simple information. **Coché d'office (demande du 22/10/2026)** : une pièce détectée qui **existe en stock avec au moins 1 en rayon** est cochée **« Pris du stock » d'office** (si la fiche a deux pièces identiques, la 2e n'est cochée que s'il en reste assez ; pièce pas en stock, ou à 0 : « À commander » comme avant) ; un choix fait à la main n'est jamais changé, ni une pièce déjà enregistrée. **Une pièce prise du stock n'est jamais « à recommander »** : elle est seulement décomptée. **Prévenir quand le stock atteint le minimum** (règle du stock : quantité ≤ mini et < maxi ; pour les garnitures, mini = maxi = « stock voulu » d'Excel, donc dès qu'il en manque une) : (1) dans la fiche, sous la pièce (« ⚠ Stock au minimum : il en reste N… ») et quand il devient négatif ; (2) **sur le tableau de bord de l'administrateur, bloc « 📦 Stock au minimum (N) »** (8 premiers, ruptures d'abord, bouton « 🗃 Voir dans Stock ») ; (3) dans le **mail du matin**, bloc « STOCK SOUS LE MINIMUM » (déjà en place). La page Stock reste l'endroit où l'on recommande (« 🔔 À renouveler »). Onglet Matériel : seules les pièces « à commander » comptent (`estAReco`) ; **les pièces prises du stock n'y figurent plus** ; le filtre « Déjà commandé sur les fiches » liste les pièces déjà commandées ; l'aperçu / PDF de la fiche a trois rubriques (à commander, déjà commandé, pris du stock). Un statut « Commande » posé depuis l'onglet Matériel est conservé quand on réenregistre la fiche. Fiche supprimée : le décompte de stock n'est pas remis automatiquement (à corriger par inventaire).
 
 ## 8. Stock
+
+> **⏸ En pause depuis le 24/12/2026** (« la gestion de stock n'est pas prête, qu'elle ne change pas et qu'il n'y ait plus d'alertes » ; `src/stockFige.js`, `STOCK_FIGE = true`). La page Stock se **consulte** (liste, recherche, historique, étiquettes, export, téléphone). **Aucune quantité ni aucun article ne change** : ni entrée, sortie, inventaire, douchette, import ou modification, ni décompte depuis les fiches ; l'appli refuse toute écriture dans les tables du stock. **Aucune alerte de stock** (tableau de bord, mail du matin, dossiers fournisseurs). « Pris du stock » reste un simple choix. **L'onglet RAIL fonctionne comme avant.** Les quantités affichées datent donc de la mise en pause : à vérifier par un inventaire à la remise en service (`STOCK_FIGE = false`). Ce qui suit décrit le fonctionnement hors pause.
 
 - Articles roulements (6XXX…) et garnitures, import Excel, scan caméra, étiquettes (QR par défaut), sorties/entrées, niveaux mini/maxi.
 - **Références réunies** (`src/stockGroupes.js`) : « 6217 C3 » et « 6217 ZZ C3 » (idem **6218, 6219, 6317, 6318, 6319**) sont comptées ensemble. Chaque référence garde sa quantité, son étiquette et ses mouvements (sorties, entrées, inventaire) ; mais le **stock mini et maxi valent pour les deux réunis** : « à recommander », quantité à commander, ruptures, « remettre au maximum », export Excel et mail du matin se calculent sur le total des deux et ne comptent qu'une ligne par paire (désignation commandée « 6217 C3 ou 6217 ZZ C3 »). Les listes et la fiche d'un article affichent « les 2 : N ». Si les deux lignes du catalogue ont des seuils différents, le plus grand est retenu ; si une seule des deux références existe, elle garde ses propres seuils.
@@ -359,7 +376,8 @@ Modèles : « Rapport DV0040 » (cheminée IMATEQ) et « Rapport DV0044 » (chem
 
 ## 9. Alertes mail
 
-- **Un seul résumé par jour**, jamais un mail par action (quota EmailJS gratuit : 200 mails/mois ; objectif ≈ 20-30).
+- **Un résumé par jour**, et depuis le 24/12/2026 **un mail immédiat à chaque demande de pièces** (un par envoi, avec la liste des pièces, sans N° de devis ni nom de client ; désactivable par `alerte_demande_immediate = "0"` dans `parametres_app`). Aucun autre mail par action (quota EmailJS gratuit : 200 mails/mois).
+- Stock en pause (§ 8) : pas de bloc « STOCK SOUS LE MINIMUM » dans le résumé.
 - Réglages (Matériel > Alerte mail, mode administrateur) : activé, jours (défaut lun-ven), heure (défaut 07:30), adresse, service, modèle, clé publique — saisis par l'utilisateur lui-même.
 - Envoi par la première ouverture de l'appli après l'heure réglée, une fois par jour tous appareils confondus, seulement s'il y a quelque chose à signaler (à commander / à renouveler / stock sous le minimum). Aucun mail si personne n'ouvre l'appli ce jour-là.
 - Bouton « Envoyer le résumé maintenant » pour tester.

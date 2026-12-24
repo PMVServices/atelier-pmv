@@ -5,6 +5,7 @@ import {NoticeActivation} from "./Activation";
 import {lancerImpression, telechargerHtml} from "./pdfUtils";
 import {reunirStocks, qteEff, miniEff, maxiEff, estPrincipal, libelleGroupe} from "./stockGroupes";
 import {normEnt, analyserFeuille, profilFamille} from "./stockImport";
+import {STOCK_FIGE} from "./stockFige";
 
 // ─── GESTION DE STOCK (démarrage : roulements 6XXX) ──────────────────────────────────────────────
 // Principe : Excel garde le catalogue (références, dimensions, emplacements, mini/maxi, prix…), l'appli
@@ -1073,7 +1074,7 @@ function FicheArticle({article,techs,sessionTech,depuisScan,onFermer,onChange,on
   const etatStock=stock<=0?"vide":reco?"bas":"";
   return(<Feuille titre={article.reference} onFermer={onFermer}>
     <div className="stk-stock">
-      <div><span className="stk-lib" style={{marginBottom:2}}>En stock</span><span className={"stk-stock-n "+etatStock}>{stock}</span>{reco&&<span className="stk-badge">À recommander : {qteARecommander(article)}</span>}{stock<=0&&<span className="stk-badge stk-badge--r">Rupture</span>}</div>
+      <div><span className="stk-lib" style={{marginBottom:2}}>En stock</span><span className={"stk-stock-n "+etatStock}>{stock}</span>{!STOCK_FIGE&&reco&&<span className="stk-badge">À recommander : {qteARecommander(article)}</span>}{stock<=0&&<span className="stk-badge stk-badge--r">Rupture</span>}</div>
       <div style={{fontSize:13,color:"#6B7280",textAlign:"right"}}>{article.groupe&&<div style={{color:"#1B4F8A",fontWeight:700}}>{libelleGroupe(article," + ")} : {qteEff(article)} en tout</div>}{libSeuils(article)&&<div>{libSeuils(article)}</div>}{article.prix_unitaire!=null&&<div>{fmtEuro(article.prix_unitaire)} / pièce · valeur {fmtEuro(stock*article.prix_unitaire)}</div>}</div>
     </div>
     <div className="stk-infos">
@@ -1082,7 +1083,8 @@ function FicheArticle({article,techs,sessionTech,depuisScan,onFermer,onChange,on
       {(article.fournisseur1||article.fournisseur2||article.fournisseur3)&&<div><b>Fournisseurs</b>{[article.fournisseur1,article.fournisseur2,article.fournisseur3].filter(Boolean).join(" · ")}</div>}
       {article.prix_unitaire!=null&&Number(article.prix_unitaire)>0&&<div><b>Prix unitaire</b>{fmtEuro(article.prix_unitaire)}</div>}
     </div>
-    {onModifier&&<div><button type="button" className="stk-btn stk-btn--s" onClick={()=>onModifier(article)}>✏️ Modifier le nom et les infos</button></div>}
+    {!STOCK_FIGE&&onModifier&&<div><button type="button" className="stk-btn stk-btn--s" onClick={()=>onModifier(article)}>✏️ Modifier le nom et les infos</button></div>}
+    {!STOCK_FIGE&&<>
     <div className="stk-seg" role="group" aria-label="Type de mouvement">
       {[["sortie","Sortie"],["entree","Entrée"],["inventaire","Inventaire"]].map(([m,l])=><button type="button" key={m} className={mode===m?"on "+m:""} aria-pressed={mode===m} onClick={()=>changerMode(m)}>{l}</button>)}
     </div>
@@ -1105,6 +1107,7 @@ function FicheArticle({article,techs,sessionTech,depuisScan,onFermer,onChange,on
     </button>
     {!qui&&<p className="stk-aide">Choisissez qui fait le mouvement pour pouvoir l'enregistrer.</p>}
     {mode==="inventaire"&&valide&&delta===0&&<p className="stk-aide">Le comptage est identique au stock : rien à enregistrer.</p>}
+    </>}
     <div>
       <span className="stk-lib">Historique</span>
       {histo===null?<p className="stk-aide">Chargement…</p>:histo.length===0?<p className="stk-aide">Aucun mouvement pour le moment.</p>
@@ -1121,10 +1124,10 @@ function FicheArticle({article,techs,sessionTech,depuisScan,onFermer,onChange,on
       </div>
       <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
         <button type="button" className="stk-btn stk-btn--s" onClick={()=>onEtiquette(article)}>🏷 Imprimer l'étiquette</button>
-        <button type="button" className="stk-btn stk-btn--s" onClick={()=>onAssocier(article)}>📷 Associer un code fabricant</button>
+        {!STOCK_FIGE&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>onAssocier(article)}>📷 Associer un code fabricant</button>}
       </div>
     </div>
-    {onSupprimer&&(suppr
+    {!STOCK_FIGE&&onSupprimer&&(suppr
       ?<div className="stk-alerte" style={{display:"flex",flexDirection:"column",gap:10}}>
         <div><strong>Supprimer « {article.reference} » ?</strong> Son historique ({suppr.nb==null?"…":suppr.nb+" mouvement"+(suppr.nb>1?"s":"")}) et ses codes associés sont effacés aussi, et le stock actuel ({stock}) disparaît. C'est définitif.</div>
         {suppr.erreur&&<div><strong>{suppr.erreur}</strong></div>}
@@ -1849,7 +1852,7 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
 function LigneLecture({a,onOuvrir,cmd}){
   const tot=qteEff(a),r=aRecommander(a),etat=tot<=0?"vide":r?"bas":"";
   return(<button type="button" className={"stk-lr "+etat} onClick={()=>onOuvrir(a.id)}>
-    <div className="c-ref"><span className="stk-ref">{a.reference}</span>{r&&tot>0&&!cmd&&<span className="stk-badge">À renouveler</span>}{cmd&&<span className="stk-badge" style={cmd.retard?{background:"#FFF1F2",color:"#B42318",borderColor:"#F4B4BC"}:{background:"#EEF4FF",color:"#1B4F8A",borderColor:"#AFC6E6"}}>📦 En commande : {cmd.reste} · prévu {tot+cmd.reste}{cmd.retard?" · ⏰ "+cmd.jours+" j":""}</span>}{tot<=0&&<span className="stk-badge stk-badge--r">Rupture</span>}</div>
+    <div className="c-ref"><span className="stk-ref">{a.reference}</span>{!STOCK_FIGE&&r&&tot>0&&!cmd&&<span className="stk-badge">À renouveler</span>}{cmd&&<span className="stk-badge" style={cmd.retard?{background:"#FFF1F2",color:"#B42318",borderColor:"#F4B4BC"}:{background:"#EEF4FF",color:"#1B4F8A",borderColor:"#AFC6E6"}}>📦 En commande : {cmd.reste} · prévu {tot+cmd.reste}{cmd.retard?" · ⏰ "+cmd.jours+" j":""}</span>}{tot<=0&&<span className="stk-badge stk-badge--r">Rupture</span>}</div>
     <div className="c-dim">{a.dimensions||""}</div>
     <div className="c-emp">{a.emplacement||""}</div>
     <div className={"c-qte stk-qte "+etat}>{a.quantite||0}{a.groupe&&<small>les 2 : {tot}</small>}</div>
@@ -1984,6 +1987,7 @@ function FournisseursPrix({articles,familleInit,recharger,afficherToast,onFermer
 }
 
 export default function PageStock({techs,sessionTech,admin,modePoste}){
+  const fige=STOCK_FIGE; // stock en pause : consultation seulement
   const {articles,disponible,recharger}=useStock();
   const liste=(techs||[]).filter(t=>t!=="Autre");
   const [qui,setQuiEtat]=useState(()=>{
@@ -2044,7 +2048,7 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
     if(posteAutoFait.current||disponible!==true||!articles.length)return;
     posteAutoFait.current=true;
     let auto=false;try{auto=localStorage.getItem(CLE_POSTE_AUTO)==="1";}catch(e){/* facultatif */}
-    if(auto||modePoste)setPoste(true);
+    if(!fige&&(auto||modePoste))setPoste(true);
   },[disponible,articles.length]);
   const apresMouvement=useCallback(async()=>{await recharger();chargerRecents();chargerCommandes();},[recharger,chargerRecents,chargerCommandes]); // chaque entrée (douchette comprise) fait avancer les commandes en cours
 
@@ -2241,19 +2245,20 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
   }
   return(<div className="stk"><style>{CSS_STOCK}</style>
     <div className="stk-barre">
-      <div className="stk-tete"><h2>🗃 Stock</h2><p className="stk-sous">Scannez, le reste suit. Le catalogue vient d'Excel.</p></div>
-      <select className="stk-select" value={qui||""} onChange={e=>setQui(e.target.value||null)} aria-label="Opérateur"><option value="">Opérateur ?</option>{liste.map(t=><option key={t} value={t}>{t}</option>)}</select>
+      <div className="stk-tete"><h2>🗃 Stock</h2><p className="stk-sous">{fige?"Consultation seulement.":"Scannez, le reste suit. Le catalogue vient d'Excel."}</p></div>
+      {!fige&&<select className="stk-select" value={qui||""} onChange={e=>setQui(e.target.value||null)} aria-label="Opérateur"><option value="">Opérateur ?</option>{liste.map(t=><option key={t} value={t}>{t}</option>)}</select>}
     </div>
     {disponible===null&&<p className="stk-aide">Chargement…</p>}
-    <div className="stk-acts">
+    {fige&&<div className="stk-vide" role="status" style={{marginTop:12,marginBottom:12,borderColor:"#E8720C",background:"#FFF8E1",color:"#8A4B00"}}><div><strong>⏸ La gestion de stock est en pause.</strong><br/>Aucune quantité ne change : ni entrée, sortie, inventaire ou douchette, ni décompte depuis les fiches. Aucune alerte de stock n'est envoyée.</div></div>}
+    {!fige&&<div className="stk-acts">
       <button type="button" className="stk-grand stk-grand--s" disabled={!articles.length} onClick={()=>setSession("sortie")}>📤 Sortie<small>scanner ce qu'on prend</small></button>
       <button type="button" className="stk-grand stk-grand--e" disabled={!articles.length} onClick={()=>setSession("entree")}>📥 Entrée<small>scanner ce qui arrive</small></button>
       <button type="button" className="stk-grand stk-grand--w" disabled={!articles.length} onClick={()=>{son(0,0);setPoste(true);}}>🎯 Poste douchette<small>mains libres : scanner suffit</small></button>
       {admin&&articles.length>0&&<button type="button" className="stk-grand stk-grand--i" onClick={()=>setInv(true)}>📋 {brouillon?"Reprendre l'inventaire ("+Object.keys(brouillon.comptes).length+")":"Inventaire"}<small>{brouillon?"comptage en cours sur cette tablette":"scanner, compter, terminer"}</small></button>}
-    </div>
+    </div>}
     {admin&&disponible===true&&articles.length===0&&<div className="stk-vide">
       <div><strong>Aucun article pour le moment.</strong><br/>Importez une feuille de votre fichier Excel (roulements, garniture mécanique…) pour démarrer.</div>
-      <button type="button" className="stk-btn stk-btn--p" onClick={()=>setImportOuvert(true)}>⬆ Importer depuis Excel</button>
+      {!fige&&<button type="button" className="stk-btn stk-btn--p" onClick={()=>setImportOuvert(true)}>⬆ Importer depuis Excel</button>}
     </div>}
     {admin&&articles.length>0&&<>
       {fams.length>1&&<div className="stk-mode stk-fams" style={{marginBottom:10}} role="group" aria-label="Famille">
@@ -2261,12 +2266,12 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
       </div>}
       <div className="stk-barre-liste">
         <input className="stk-champ" value={recherche} onChange={e=>setRecherche(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!edition){const a=articles.find(x=>cle(x.reference)===cle(recherche))||(listeAffichee.length===1?listeAffichee[0]:null);if(a){setRecherche("");setFicheId(a.id);}}}} placeholder="🔍 Chercher une référence, des dimensions…" autoComplete="off"/>
-        {!edition&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>setEdition(true)}>✏️ Modifier la liste</button>}
-        <button type="button" className="stk-btn stk-btn--s" onClick={()=>setFormArticle({nouveau:true})}>➕ Nouvel article</button>
-        <button type="button" className="stk-btn stk-btn--s" onClick={()=>setFournPrix(true)}>💶 Fournisseurs et prix</button>
-        {(recoAFaire.length>0||enCommande.length>0)&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>{if(renoRef.current)renoRef.current.scrollIntoView({behavior:"smooth",block:"start"});}}>🔔 À renouveler ({recoAFaire.length}){enCommande.length>0?" · 📦 En commande ("+enCommande.length+")":""}</button>}
+        {!fige&&!edition&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>setEdition(true)}>✏️ Modifier la liste</button>}
+        {!fige&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>setFormArticle({nouveau:true})}>➕ Nouvel article</button>}
+        {!fige&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>setFournPrix(true)}>💶 Fournisseurs et prix</button>}
+        {!fige&&(recoAFaire.length>0||enCommande.length>0)&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>{if(renoRef.current)renoRef.current.scrollIntoView({behavior:"smooth",block:"start"});}}>🔔 À renouveler ({recoAFaire.length}){enCommande.length>0?" · 📦 En commande ("+enCommande.length+")":""}</button>}
       </div>
-      <p className="stk-resume" style={{marginTop:12}}><span><b>{base.length}</b> références</span><span><b>{nbRupture}</b> en rupture</span>{q&&<span><b>{listeAffichee.length}</b> affichée{listeAffichee.length>1?"s":""}</span>}</p>
+      <p className="stk-resume" style={{marginTop:12}}><span><b>{base.length}</b> références</span>{!fige&&<span><b>{nbRupture}</b> en rupture</span>}{q&&<span><b>{listeAffichee.length}</b> affichée{listeAffichee.length>1?"s":""}</span>}</p>
       {series.length>1&&<div className="stk-chips" style={{marginTop:0,marginBottom:4}}>
         <button type="button" className={"stk-chip"+(serie==="toutes"?" on":"")} onClick={()=>setSerie("toutes")}>Toutes</button>
         {series.map(x=><button type="button" key={x} className={"stk-chip"+(serie===x?" on":"")} onClick={()=>setSerie(x)}>{x}</button>)}
@@ -2282,6 +2287,7 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
         </span>
       </div>}
 
+      {!fige&&<>
       <div className="stk-titre" ref={renoRef} style={{scrollMarginTop:12}}><h3>🔔 À renouveler ({recoAFaire.length})</h3>
         {famille!=="toutes"&&boutonToutDemander(recoAFaire)}
       </div>
@@ -2295,6 +2301,7 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
         <p className="stk-aide" style={{marginTop:0}}>Le stock prévu compte ce qui est commandé. Chaque entrée enregistrée (douchette, session d'entrée…) solde la commande toute seule ; « Reçue » ne sert que si la livraison n'a pas été scannée.</p>
         <div className="stk-liste" style={{marginTop:0}}>{enCommande.map(ligneCommande)}</div>
       </>}
+      </>}
 
       <div className="stk-titre"><h3>🕘 Derniers mouvements</h3></div>
       {recents.length===0?<p className="stk-aide">Aucun mouvement pour le moment.</p>
@@ -2302,10 +2309,10 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
 
       <div className="stk-outils">
         <button type="button" onClick={()=>setEtiquettes({ids:famille==="toutes"?[]:base.map(a=>a.id)})}>🏷 Étiquettes{famille==="toutes"?"":" ("+LIB_FAMILLE[famille]+")"}</button>
-        <button type="button" onClick={()=>setImportOuvert(true)}>⬆ Importer Excel</button>
+        {!fige&&<button type="button" onClick={()=>setImportOuvert(true)}>⬆ Importer Excel</button>}
         <button type="button" onClick={exporter}>⬇ Exporter</button>
-        <button type="button" onClick={()=>setReglages(true)}>🎛 Codes douchette</button>
-        <button type="button" onClick={()=>setRemiseMax(true)}>📦 Remettre au maximum{famille==="toutes"?"":" ("+LIB_FAMILLE[famille]+")"}</button>
+        {!fige&&<button type="button" onClick={()=>setReglages(true)}>🎛 Codes douchette</button>}
+        {!fige&&<button type="button" onClick={()=>setRemiseMax(true)}>📦 Remettre au maximum{famille==="toutes"?"":" ("+LIB_FAMILLE[famille]+")"}</button>}
         {!(/^\/stock(\/|$)/.test(window.location.pathname)||/[?&]app=stock(&|$)/.test(window.location.search))&&<button type="button" onClick={()=>setTel(true)}>📱 Sur téléphone</button>}
       </div>
     </>}

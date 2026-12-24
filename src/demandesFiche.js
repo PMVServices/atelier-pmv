@@ -15,7 +15,7 @@ const photo = (id, label, categorie, condition) => ({id, label, type: "photo_req
 const titre = (id, label, condition) => ({id, label, type: "titre", ...(condition ? {condition} : {})});
 
 // catégories de photos ajoutées par le code (proposées dans « Photos — étape » même sans ligne dans la table categories_photos)
-export const CATEGORIES_DEMANDEES = ["Roulement avant", "Roulement arrière", "Roulement avant pompe", "Roulement arrière pompe", "Matériel fini"];
+export const CATEGORIES_DEMANDEES = ["Roulement avant", "Roulement arrière", "Roulement avant pompe", "Roulement arrière pompe", "Boîte à bornes", "Matériel fini"];
 
 const OBSERVATIONS = {id: "observations_entree", label: "Observations sur le matériel reçu", type: "text", dictee: true, required: false,
   note: "ce qui arrive avec le matériel et devra être retrouvé à la fin : sangle, presse-étoupe, palette au client, bride, accouplement, câble…"};

@@ -1,5 +1,6 @@
 // Accès à la base Supabase (clé publique "anon"), partagé par App.js et les modules séparés (Stock.js…).
 import {reduirePhoto} from "./reductionPhoto";
+import {STOCK_FIGE} from "./stockFige";
 export const SUPA_URL = "https://pupbzngvudprcweukuoi.supabase.co";
 export const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1cGJ6bmd2dWRwcmN3ZXVrdW9pIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIxODY3NDAsImV4cCI6MjA5Nzc2Mjc0MH0.jn025v42M3qNpAKfvy49cdCySBdTqwRz99b1EfaKYoo";
 export const H = {"Content-Type":"application/json","apikey":SUPA_KEY,"Authorization":"Bearer "+SUPA_KEY};
@@ -78,6 +79,8 @@ const jetonExpire = async (r) => {
 // appareil connecté → jeton de l'appareil, renouvelé juste avant d'expirer, et une nouvelle tentative si la base répond « jeton expiré ».
 if (fetchNatif) {
   window.fetch = async function (entree, init) {
+    if (STOCK_FIGE && typeof entree === "string" && /\/rest\/v1\/stock_(articles|mouvements|codes)\b/.test(entree) && !["GET", "HEAD"].includes(String((init && init.method) || "GET").toUpperCase()))
+      return new Response(JSON.stringify({ message: "La gestion de stock est en pause." }), { status: 403, headers: { "Content-Type": "application/json" } });
     if (!session || typeof entree !== "string" || entree.indexOf(SUPA_URL) !== 0 || entree.indexOf(SUPA_URL + "/auth/v1/") === 0) return fetchNatif(entree, init);
     if (session.expires_at * 1000 - Date.now() < 60000) { try { await rafraichir(); } catch (e) { /* hors ligne ou session perdue : la requête part quand même */ } }
     const avecJeton = () => {

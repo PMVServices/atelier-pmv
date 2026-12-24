@@ -4,6 +4,7 @@
 // « Fiche atelier DE0000 : <pièce> » : enregistrer plusieurs fois la fiche ne décompte donc jamais deux fois.
 import {SUPA_URL, H} from "./supabase";
 import {reunirStocks, qteEff, miniEff, maxiEff, groupeStock} from "./stockGroupes";
+import {STOCK_FIGE} from "./stockFige";
 
 const cle=s=>String(s==null?"":s).normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/×/g,"X").replace(/\s+/g," ").trim().toUpperCase();
 
@@ -58,6 +59,7 @@ export async function lirePrelevements(de){
 // et remet au stock celles qui avaient été décomptées et ne le sont plus (autre choix, pièce retirée, pièce ignorée).
 // pieces : [{designation, reference, etat}] ; lève une erreur si la lecture ou l'enregistrement échoue (rien n'est alors à moitié fait côté fiche).
 export async function appliquerPrelevements({de,qui,pieces,articles}){
+  if(STOCK_FIGE)return {nb:0}; // stock en pause : aucun mouvement, ni retrait ni remise
   const net=await lireMouvements(de);
   const voulus={};
   (pieces||[]).filter(p=>p.etat==="stock").forEach(p=>{

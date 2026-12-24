@@ -1,6 +1,7 @@
 import {SUPA_URL, H, db} from "./supabase";
 import {reunirStocks, qteEff, miniEff, maxiEff, estPrincipal, libelleGroupe} from "./stockGroupes";
 import {lireStore, lignesAAlerter, ligneAlerte} from "./dossiersCommandes";
+import {STOCK_FIGE} from "./stockFige";
 
 // Résumé quotidien par mail (EmailJS) : une seule alerte par jour qui regroupe le matériel en attente et les stocks
 // sous leur minimum (le quota gratuit d'EmailJS est de 200 mails par mois, d'où pas de mail à chaque action).
@@ -16,7 +17,7 @@ export async function chargerParamsApp(){
 }
 export function configMailDepuisParams(p){
   const jours=String(p.resume_jours==null?"1,2,3,4,5":p.resume_jours).split(",").map(x=>parseInt(x,10)).filter(n=>n>=0&&n<=6);
-  return {resumeActif:p.alerte_resume_actif==="1",jours,heure:p.resume_heure||"07:30",adresse:p.alerte_mail_adresse||"",service:p.emailjs_service_id||"",template:p.emailjs_template_id||"",cle:p.emailjs_public_key||""};
+  return {immediat:p.alerte_demande_immediate!=="0",resumeActif:p.alerte_resume_actif==="1",jours,heure:p.resume_heure||"07:30",adresse:p.alerte_mail_adresse||"",service:p.emailjs_service_id||"",template:p.emailjs_template_id||"",cle:p.emailjs_public_key||""};
 }
 export async function envoyerViaEmailJS(cfg,params){
   const r=await fetch("https://api.emailjs.com/api/v1.0/email/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({service_id:cfg.service,template_id:cfg.template,user_id:cfg.cle,template_params:params})});
@@ -42,7 +43,7 @@ export async function composerResume(){
   const [dem,pieces,artsBruts,dossBruts]=await Promise.all([
     lire("demandes_materiel?statut=eq.a_commander&order=created_at.asc&limit=500"),
     lire("suivi_pieces?or=(statut.eq.A_recommander,statut.is.null)&order=created_at.asc&limit=500"),
-    lire("stock_articles?select=reference,dimensions,quantite,stock_mini,stock_maxi&order=reference&limit=2000"),
+    STOCK_FIGE?Promise.resolve([]):lire("stock_articles?select=reference,dimensions,quantite,stock_mini,stock_maxi&order=reference&limit=2000"),
     lire("parametres_app?select=valeur&cle=eq.commandes_dossiers"),
   ]);
   if(!lectures)return null;
@@ -62,14 +63,30 @@ export async function composerResume(){
     return "• "+libelleGroupe(a," + ")+(a.dimensions?" ("+a.dimensions+")":"")+" : reste "+q+(a.groupe?" au total des deux":"")+" (minimum "+mi+(ma!=null?", maximum "+ma:"")+") — à commander : "+Math.max(0,cible-q)+(q<=0?"  ⚠ RUPTURE":"");
   };
   const bloc=(titre,lignes)=>lignes.length?titre+" ("+lignes.length+")\n"+lignes.slice(0,MAX_LIGNES).join("\n")+(lignes.length>MAX_LIGNES?"\n… et "+(lignes.length-MAX_LIGNES)+" autres (voir l'appli)":"")+"\n\n":"";
-  const renouveler=aRenouveler.map(ligneDemande).concat(pieces.map(lignePiece));
-  const vide=!aCommander.length&&!renouveler.length&&!bas.length&&!alertesCmd.length;
+  const commander=aCommander.map(ligneDemande).concat(pieces.map(lignePiece));
+  const renouveler=aRenouveler.map(ligneDemande);
+  const vide=!commander.length&&!renouveler.length&&!bas.length&&!alertesCmd.length;
   const message="Résumé du "+new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})+"\n\n"
-    +(vide?"Rien à signaler : aucun matériel en attente et aucun stock sous son minimum.\n\n"
-          :bloc("COMMANDES À PASSER (date limite)",alertesCmd.map(l=>ligneAlerte(l,maintenant)))+bloc("À COMMANDER",aCommander.map(ligneDemande))+bloc("À RENOUVELER",renouveler)+bloc("STOCK SOUS LE MINIMUM",bas.map(ligneStock)))
-    +"À traiter dans l'appli : "+window.location.origin+" (onglets Matériel et Stock)";
-  const parties=[alertesCmd.length&&alertesCmd.length+" commande"+(alertesCmd.length>1?"s":"")+" à passer",aCommander.length&&aCommander.length+" à commander",renouveler.length&&renouveler.length+" à renouveler",bas.length&&bas.length+" stock bas"].filter(Boolean);
+    +(vide?"Rien à signaler : aucun matériel en attente"+(STOCK_FIGE?"":" et aucun stock sous son minimum")+".\n\n"
+          :bloc("COMMANDES À PASSER (date limite)",alertesCmd.map(l=>ligneAlerte(l,maintenant)))+bloc("À COMMANDER",commander)+bloc("À RENOUVELER",renouveler)+bloc("STOCK SOUS LE MINIMUM",bas.map(ligneStock)))
+    +"À traiter dans l'appli : "+window.location.origin+(STOCK_FIGE?" (onglet Matériel)":" (onglets Matériel et Stock)");
+  const parties=[alertesCmd.length&&alertesCmd.length+" commande"+(alertesCmd.length>1?"s":"")+" à passer",commander.length&&commander.length+" à commander",renouveler.length&&renouveler.length+" à renouveler",bas.length&&bas.length+" stock bas"].filter(Boolean);
   return {vide,message,sujet:"Résumé du jour — "+(parties.length?parties.join(", "):"rien à signaler")};
+}
+
+// Mail envoyé tout de suite à chaque demande de pièces (demande du 24/12/2026) : un seul par demande, avec la liste des pièces.
+// Comme le résumé, il ne porte ni N° de devis ni nom de client. Un échec ne bloque rien : la demande reste dans l'onglet Matériel.
+export async function notifierDemande(lignes,demandeur){
+  try{
+    if(!lignes||!lignes.length)return "rien";
+    const cfg=configMailDepuisParams(await chargerParamsApp());
+    if(!cfg.immediat)return "desactive";
+    if(!cfg.adresse||!cfg.service||!cfg.template||!cfg.cle)return "non_configure";
+    const liste=lignes.slice(0,MAX_LIGNES).map(l=>"• "+(l.categorie?l.categorie+" : ":"")+l.designation+(l.reference?" ("+l.reference+")":"")+(l.quantite>1?" × "+l.quantite:"")).join("\n");
+    const message="Demande de pièces"+(demandeur?" de "+demandeur:"")+"\n\n"+liste+"\n\nÀ traiter dans l'appli : "+window.location.origin+" (onglet Matériel)";
+    const r=await envoyerViaEmailJS(cfg,{to_email:cfg.adresse,sujet:"Demande de pièces : "+lignes.length+" à commander",message,demandeur:"",chantier:""});
+    return r.ok?"envoye":"echec";
+  }catch(e){return "erreur";}
 }
 
 const dateLocale=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");

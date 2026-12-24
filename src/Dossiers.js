@@ -2,6 +2,7 @@ import React, {useState, useEffect, useContext, useMemo, useCallback} from "reac
 import {SUPA_URL, H} from "./supabase";
 import {PersonneCtx} from "./Acces";
 import {useStock, stockPourDossiers} from "./Stock";
+import {STOCK_FIGE} from "./stockFige";
 import {cleNom, lireDossiers, modifierDossiers, nouvelId, etatAvant, phraseAvant, joursAvant} from "./dossiersCommandes";
 import {lireFournisseurs, modifierFournisseurs, trouverFiche, etatFranco, cleFiche, propreFiche} from "./fournisseursFiches";
 
@@ -43,7 +44,7 @@ function Fenetre({ titre, children, onFermer }) {
 }
 
 // lignes de toutes origines, une seule liste
-function assembler({ store, demandes, pieces, articles, cmdStock }) {
+function assembler({ store, demandes, pieces, articles, cmdStock, sansDevis }) {
   const reg = store.reg || {};
   const parRef = {};
   (articles || []).forEach((a) => { parRef[cleNom(a.reference)] = a; });
@@ -59,9 +60,10 @@ function assembler({ store, demandes, pieces, articles, cmdStock }) {
   (pieces || []).filter((p) => p.statut === "A_recommander" || !p.statut).forEach((p) => {
     const cle = "fiche:" + p.id, r = reg[cle] || {}, a = article(p.reference, p.designation);
     out.push({ cle, origine: "fiche", id: p.id, fournisseur: txt(r.f) || (a ? txt(a.fournisseur1) : ""), designation: txt(p.designation) + (p.reference ? " — " + txt(p.reference) : ""), quantite: 1,
-      chantier: r.c !== undefined ? txt(r.c) : txt(p.de), avant: r.avant || "", prixU: prixDe(a), note: txt(r.note), cree: p.created_at, par: "" });
+      chantier: r.c !== undefined ? txt(r.c) : txt(p.de), avant: r.avant || "", prixU: prixDe(a), note: txt(r.note), cree: p.created_at, par: "", sansDevis: !!(sansDevis && sansDevis.has(p.fiche_id)) });
   });
-  stockPourDossiers.aRenouveler(articles || []).filter((a) => !stockPourDossiers.enCommande(a, cmdStock)).forEach((a) => {
+  // stock en pause : ses articles « à renouveler » n'arrivent plus dans les dossiers
+  stockPourDossiers.aRenouveler(STOCK_FIGE ? [] : articles || []).filter((a) => !stockPourDossiers.enCommande(a, cmdStock)).forEach((a) => {
     const cle = "stock:" + a.id, r = reg[cle] || {};
     out.push({ cle, origine: "stock", id: a.id, a, fournisseur: txt(r.f) || txt(a.fournisseur1), designation: stockPourDossiers.libelle(a) + (a.dimensions ? " (" + a.dimensions + ")" : ""),
       quantite: stockPourDossiers.quantite(a), chantier: "", avant: "", prixU: prixDe(a), note: txt(r.note), cree: null, par: "" });
@@ -69,7 +71,7 @@ function assembler({ store, demandes, pieces, articles, cmdStock }) {
   return out;
 }
 
-export default function VueDossiers({ demandes, pieces, onPieceStatut, recharger }) {
+export default function VueDossiers({ demandes, pieces, sansDevis, onPieceStatut, recharger }) {
   const ctx = useContext(PersonneCtx);
   const par = ctx && ctx.moi ? String(ctx.moi.initiales || ctx.moi.prenom || "") : "";
   const stock = useStock();
@@ -95,7 +97,7 @@ export default function VueDossiers({ demandes, pieces, onPieceStatut, recharger
   useEffect(() => { chargerCmdStock(); }, [chargerCmdStock]);
 
   const maintenant = new Date();
-  const toutes = useMemo(() => (store ? assembler({ store, demandes, pieces, articles: stock.articles, cmdStock }) : []), [store, demandes, pieces, stock.articles, cmdStock]);
+  const toutes = useMemo(() => (store ? assembler({ store, demandes, pieces, articles: stock.articles, cmdStock, sansDevis }) : []), [store, demandes, pieces, stock.articles, cmdStock, sansDevis]);
   // une seule écriture par nom de fournisseur (celle du stock en priorité)
   const canon = useMemo(() => {
     const c = {};
@@ -251,6 +253,7 @@ export default function VueDossiers({ demandes, pieces, onPieceStatut, recharger
         <div style={{ fontSize: 14, overflowWrap: "anywhere" }}><b>{l.designation}</b> <span style={{ color: "#4B5563" }}>× {l.quantite}</span>{l.prixU != null && <span style={{ color: "#6B7280", fontSize: 12 }}> · {euro(l.prixU * l.quantite)}</span>}</div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
           {tag(ico + " " + libO, "#F3F4F6", "#4B5563")}
+          {l.sansDevis && tag("⚠ Devis pas encore accepté", "#FFF7ED", "#B45309", "#F3D9A8")}
           {l.chantier && <Act onClick={() => setRech(l.chantier)} titre="Voir tout ce qui est à commander pour ce chantier">{tag("🏗 " + l.chantier, "#EEF4FF", BLEU, "#AFC6E6")}</Act>}
           {l.avant && tag("⏰ " + phraseAvant(l.avant, maintenant), et ? et.fond : "#F0FFF4", et ? et.coul : "#22863A", et ? et.bord : "#BFE3C8")}
           {l.cree && <span style={{ fontSize: 11, color: "#9CA3AF" }}>{ilYa(l.cree)}{l.par ? " · " + l.par : ""}</span>}
@@ -303,7 +306,7 @@ export default function VueDossiers({ demandes, pieces, onPieceStatut, recharger
   if (!store) return <div style={{ textAlign: "center", padding: 30, color: "#9CA3AF" }}>Chargement…</div>;
   const chip = (id, lib, n) => <button type="button" key={id} aria-pressed={filtre === id} onClick={() => setFiltre(id)} style={{ ...BTN_O, background: filtre === id ? BLEU : "#fff", color: filtre === id ? "#fff" : BLEU, padding: "5px 12px", fontSize: 12 }}>{lib}{n != null ? " (" + n + ")" : ""}</button>;
   return (<div>
-    <p style={{ fontSize: 13, color: "#6B7280", margin: "0 0 10px" }}>Un dossier par fournisseur pour regrouper ce qu'il y a à commander. Ajoutez vos lignes (même sans rapport avec l'appli) ; le stock à renouveler, les demandes des techniciens et les pièces des fiches arrivent tout seuls. Fixez un « à commander avant le » : l'alerte apparaît ici, sur le tableau de bord et dans le mail du matin.</p>
+    <p style={{ fontSize: 13, color: "#6B7280", margin: "0 0 10px" }}>Un dossier par fournisseur pour regrouper ce qu'il y a à commander. Ajoutez vos lignes (même sans rapport avec l'appli) ; {STOCK_FIGE ? "" : "le stock à renouveler, "}les demandes des techniciens et les pièces des fiches arrivent tout seuls. Fixez un « à commander avant le » : l'alerte apparaît ici, sur le tableau de bord et dans le mail du matin.</p>
     <div style={{ ...CARTE, padding: "12px 14px", marginBottom: 12, overflow: "visible" }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <input type="search" value={rech} onChange={(e) => setRech(e.target.value)} placeholder="🔍 Chercher un article, un fournisseur, un N° de chantier…" aria-label="Chercher" style={{ ...INP, flex: "1 1 260px", width: "auto" }}/>
