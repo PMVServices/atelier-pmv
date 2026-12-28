@@ -14,7 +14,7 @@ function slugP(s){return (s||"").replace(/\s+/g,"_").replace(/[^a-zA-Z0-9_-]/g,"
 function deslug(de){return (de||"").replace(/-/g,"");}
 function chPdf(v){var c=slugP(v.client||"Client");var d=deslug(v.de||"DE");var m=slugP(v.materiel_lieu||v.type_moteur||"Materiel");return {client:c,de:d,mat:m};}
 function condVraiePdf(cd,v){return cd.sauf!==undefined?v[cd.champ]!==cd.sauf:v[cd.champ]===cd.valeur;}
-function champVisiblePdf(c,v){if(!c.condition)return true;if(typeof c.condition==="function")return c.condition(v);if(Array.isArray(c.condition))return c.condition.every(function(cd){return condVraiePdf(cd,v);});return condVraiePdf(c.condition,v);}
+export function champVisiblePdf(c,v){if(!c.condition)return true;if(typeof c.condition==="function")return c.condition(v);if(Array.isArray(c.condition))return c.condition.every(function(cd){return condVraiePdf(cd,v);});return condVraiePdf(c.condition,v);}
 
 export function genHtml(v,photos,sc,comm,pieces,nrMap,champsData,etapesData,opts){
   opts=opts||{};

@@ -121,6 +121,47 @@ export async function supprimerEvenement(calId, eventId) {
   catch (e) { if (e.statut !== 404 && e.statut !== 410) throw e; }
 }
 
+// ── recherche d'un N° de DE (fiche d'aide au devis, demande du 28/12/2026) : lecture seule ──
+// Tous les agendas visibles avec le compte connecté (un par technicien), même partagés en lecture ; l'autorisation est la même que pour « Programmer ».
+async function toutesLesPages(chemin) {
+  const items = [];
+  let page = "";
+  for (let i = 0; i < 20; i++) { // garde-fou : 20 pages
+    const d = await appeler("GET", chemin + (page ? "&pageToken=" + encodeURIComponent(page) : ""));
+    items.push(...((d && d.items) || []));
+    page = (d && d.nextPageToken) || "";
+    if (!page) break;
+  }
+  return items;
+}
+// termes : les écritures à chercher (Google ne dit pas comment il compare les mots) ; le tri exact est fait ensuite par l'appli
+export async function chercherEvenements(termes) {
+  const agendas = await toutesLesPages("/users/me/calendarList?minAccessRole=reader&showHidden=true&maxResults=250");
+  const evenements = [], rates = new Set();
+  const demandes = [];
+  agendas.forEach((c) => termes.forEach((q) => demandes.push({c, q})));
+  let i = 0;
+  const travailleur = async () => {
+    while (i < demandes.length) {
+      const {c, q} = demandes[i++];
+      try {
+        const l = await toutesLesPages("/calendars/" + encodeURIComponent(c.id) + "/events?singleEvents=true&maxResults=2500&timeZone=" + encodeURIComponent(FUSEAU) + "&q=" + encodeURIComponent(q));
+        l.forEach((g) => {
+          if (!g || g.status === "cancelled") return;
+          const s = g.start || {}, e = g.end || {};
+          evenements.push({id: g.id, agendaId: c.id, agenda: c.summaryOverride || c.summary || c.id, titre: g.summary || "", description: g.description || "",
+            debut: s.dateTime || s.date || "", fin: e.dateTime || e.date || "", journee: !s.dateTime});
+        });
+      } catch (err) {
+        if (err.statut === 401) throw err;
+        rates.add(c.id);
+      }
+    }
+  };
+  await Promise.all([travailleur(), travailleur(), travailleur(), travailleur()]);
+  return {evenements, agendas: agendas.length, agendasNonLus: rates.size};
+}
+
 // ── événements programmés, rangés dans parametres_app ──
 // { [id de la carte]: [{id, calId, calNom, travail, jour, debut, fin, titre, lien, par, cree}] } ; chaque modification relit d'abord la base
 export async function lireAgenda() {
