@@ -3,9 +3,10 @@ import {PersonneCtx} from "./Acces";
 import {SUPA_URL, H, db} from "./supabase";
 import {NoticeActivation} from "./Activation";
 import {lancerImpression, telechargerHtml} from "./pdfUtils";
-import {reunirStocks, qteEff, miniEff, maxiEff, estPrincipal, libelleGroupe} from "./stockGroupes";
+import {reunirStocks, qteEff, miniEff, maxiEff, estPrincipal, libelleGroupe, estBoite, refSansBoite, SUFFIXE_BOITE} from "./stockGroupes";
 import {normEnt, analyserFeuille, profilFamille} from "./stockImport";
-import {STOCK_FIGE} from "./stockFige";
+import {stockEnPause, alerteStock} from "./stockFige";
+import {useEtatStock, ecrireEtatStock} from "./stockLien";
 
 // ─── GESTION DE STOCK (démarrage : roulements 6XXX) ──────────────────────────────────────────────
 // Principe : Excel garde le catalogue (références, dimensions, emplacements, mini/maxi, prix…), l'appli
@@ -97,10 +98,13 @@ const serieDe=ref=>{
 let MAP_FAMILLES={};
 const familleParDefaut=ref=>/^\d/.test(String(ref||"").trim())?"Roulements":"Garniture";
 const familleDe=ref=>MAP_FAMILLES[ref]||familleParDefaut(ref);
+// nombre de références : une garniture « boîte + étagère » compte une fois
+const nbRefs=liste=>liste.filter(a=>!estBoite(a.reference)).length;
 // Libellé utilisé dans Matériel à commander (même style que l'assistant : "GM CNK 12")
 // « GM CNK 12 » pour la garniture ; « Circlips E45 », « Plaque à bornes PABO.2011 »… pour les autres familles (une référence nue comme « E45 » ne dirait rien)
 const PREFIXE_DEMANDE={Circlips:"Circlips ",PAB:"Plaque à bornes ",BAB:"Boîte à bornes ",PE:"Presse-étoupe "};
 const designationDemande=a=>{
+  if(a.deuxStocks)return "GM "+a.groupe;
   if(a.groupe)return libelleGroupe(a," ou ");
   const f=familleDe(a.reference);
   if(f==="Garniture")return "GM "+a.reference;
@@ -112,6 +116,7 @@ const designationDemande=a=>{
 const categorieDemande=f=>f==="Roulements"?"Roulements":f==="Garniture"?"Garniture":f==="Condos"?"Condensateur":"Autre";
 // Seuils lisibles : "stock voulu 4" quand mini = maxi (garniture), sinon "mini 2 · maxi 4"
 const libSeuils=a=>{
+  if(a.deuxStocks)return a.miniGroupe?"stock voulu "+a.miniGroupe+" (boîte "+(a.voulueBoite||0)+" + étagère "+(a.voulueEtagere||0)+")":"";
   const mi=miniEff(a),ma=maxiEff(a);
   const t=mi==null?(ma!=null?"maxi "+ma:""):(mi===ma?"stock voulu "+mi:"mini "+mi+(ma!=null?" · maxi "+ma:""));
   return a.groupe&&t?t+" (les 2 réunis)":t;
@@ -191,11 +196,12 @@ async function majCommandes(modif){
 async function lireEntreesDepuis(carte){
   const dates=Object.values(carte).map(o=>o.le).filter(Boolean).sort();
   if(!dates.length)return [];
-  const r=await appel("GET","stock_mouvements?select=article_id,type,delta,created_at&type=in.(entree,annulation)&created_at=gte."+encodeURIComponent(dates[0])+"&limit=5000");
+  const r=await appel("GET","stock_mouvements?select=article_id,type,delta,created_at,commentaire&type=in.(entree,annulation)&created_at=gte."+encodeURIComponent(dates[0])+"&limit=5000");
   return r.ok&&Array.isArray(r.data)?r.data:null;
 }
 // quantité reçue : entrées sur les articles de la commande depuis sa date, moins les annulations d'entrées (une annulation négative ; celle d'une sortie est positive et ne compte pas)
-const recuCommande=(o,mouvements)=>Math.max(0,(mouvements||[]).filter(m=>(o.ids||[]).includes(m.article_id)&&new Date(m.created_at)>=new Date(o.le)).reduce((n,m)=>n+(m.type==="entree"?m.delta:m.type==="annulation"?Math.min(0,m.delta):0),0));
+// un remplissage de boîte déplace une pièce de l'étagère à la boîte : ce n'est pas une livraison
+const recuCommande=(o,mouvements)=>Math.max(0,(mouvements||[]).filter(m=>(o.ids||[]).includes(m.article_id)&&new Date(m.created_at)>=new Date(o.le)&&!/remplissage/i.test(m.commentaire||"")).reduce((n,m)=>n+(m.type==="entree"?m.delta:m.type==="annulation"?Math.min(0,m.delta):0),0));
 const dateCourte=iso=>{const d=new Date(iso);return isNaN(d.getTime())?"":d.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"});};
 // Enregistre des changements d'articles faits dans la liste : un remplacement par article ; puis, pour les articles renommés, une seule écriture de la table des familles
 // (le nom change, la catégorie suit) et l'ancien nom gardé comme code associé (les étiquettes déjà collées restent reconnues).
@@ -282,6 +288,8 @@ const CSS_STOCK=`
 .stk-qte.vide{color:#D73A49}
 .stk-badge{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:700;background:#FFF3DC;color:#8A4B00;border:1px solid #F3D19A;margin-left:8px;vertical-align:middle}
 .stk-badge--r{background:#FFF1F2;color:#B42318;border-color:#F4B4BC}
+.stk-badge--boite{background:#1B4F8A;color:#fff;border-color:#1B4F8A}
+.stk-badge--etag{background:#EEF4FF;color:#1B4F8A;border-color:#AFC6E6}
 .stk-vide{text-align:center;padding:36px 16px;color:#6B7280;background:#fff;border:1px dashed #D1D5DB;border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:14px}
 .stk-voile{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:300;display:flex;align-items:center;justify-content:center;padding:12px}
 .stk-feuille{background:#fff;border-radius:16px;width:100%;max-width:560px;max-height:94vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.3);color:#1A1A2E}
@@ -637,9 +645,12 @@ const taillePourTexte=(n,largeur,hauteur)=>{
   }
   return 5.5;
 };
+// référence écrite sur l'étiquette : sans « BOITE » pour une garniture à deux stocks, où la mention BOÎTE ou ÉTAGÈRE est à part
+const refImprimee=a=>a.deuxStocks?refSansBoite(a.reference):String(a.reference);
 function etiquetteInterieur(a,svg,w,h,type,lenMax){
-  const ref=esc(a.reference),dim=esc(a.dimensions||""),emp=a.emplacement?esc("Empl. "+a.emplacement):"";
-  const n=String(a.reference).length;
+  const tag=a.deuxStocks?(estBoite(a.reference)?'<em class="tag boite">BOÎTE</em>':'<em class="tag">ÉTAGÈRE</em>'):"";
+  const ref=esc(refImprimee(a)),dim=esc(a.dimensions||""),emp=a.emplacement?esc("Empl. "+a.emplacement):"";
+  const n=refImprimee(a).length;
   // planche de désignations longues (plus de 18 caractères) : chaque étiquette adapte sa taille et passe à la ligne ; sinon taille identique partout
   const longue=(lenMax||n)>18;
   const len=Math.max(8,lenMax||n);
@@ -647,22 +658,22 @@ function etiquetteInterieur(a,svg,w,h,type,lenMax){
     const q=Math.min(h-3,w*0.46);
     const tw=Math.max(8,w-q-5);
     if(longue){
-      const fsL=taillePourTexte(n,tw,h-3-(dim?3.2:0)-(emp?3.2:0));
+      const fsL=taillePourTexte(n,tw,h-3-(dim?3.2:0)-(emp?3.2:0)-(tag?3.8:0));
       return '<div class="code" style="width:'+q.toFixed(1)+'mm;height:'+q.toFixed(1)+'mm">'+svg+'</div>'
-        +'<div class="txt" style="width:'+tw.toFixed(1)+'mm"><b style="font-size:'+fsL.toFixed(1)+'pt;white-space:normal;overflow-wrap:anywhere">'+ref+'</b><span>'+dim+'</span><span>'+emp+'</span></div>';
+        +'<div class="txt" style="width:'+tw.toFixed(1)+'mm"><b style="font-size:'+fsL.toFixed(1)+'pt;white-space:normal;overflow-wrap:anywhere">'+ref+'</b>'+tag+'<span>'+dim+'</span><span>'+emp+'</span></div>';
     }
     const fs=Math.max(6,Math.min(15,(tw/(len*0.6))/0.3528));
     return '<div class="code" style="width:'+q.toFixed(1)+'mm;height:'+q.toFixed(1)+'mm">'+svg+'</div>'
-      +'<div class="txt" style="width:'+tw.toFixed(1)+'mm"><b style="font-size:'+fs.toFixed(1)+'pt">'+ref+'</b><span>'+dim+'</span><span>'+emp+'</span></div>';
+      +'<div class="txt" style="width:'+tw.toFixed(1)+'mm"><b style="font-size:'+fs.toFixed(1)+'pt">'+ref+'</b>'+tag+'<span>'+dim+'</span><span>'+emp+'</span></div>';
   }
   if(longue){
-    const fsL=taillePourTexte(n,w-6,h-3-5-3.2);
-    return '<div class="l1"><b style="font-size:'+fsL.toFixed(1)+'pt;white-space:normal;overflow-wrap:anywhere">'+ref+'</b></div>'
+    const fsL=taillePourTexte(n,w-6,h-3-5-3.2-(tag?3.8:0));
+    return '<div class="l1"><b style="font-size:'+fsL.toFixed(1)+'pt;white-space:normal;overflow-wrap:anywhere">'+ref+'</b> '+tag+'</div>'
       +'<div class="barres">'+svg+'</div>'
       +'<div class="l3">'+dim+(dim&&emp?" · ":"")+emp+'</div>';
   }
-  const fs=Math.max(7,Math.min(14,((w-6)/(len*0.62))/0.3528));
-  return '<div class="l1"><b style="font-size:'+fs.toFixed(1)+'pt">'+ref+'</b></div>'
+  const fs=Math.max(7,Math.min(14,((w-6-(tag?16:0))/(len*0.62))/0.3528));
+  return '<div class="l1"><b style="font-size:'+fs.toFixed(1)+'pt">'+ref+'</b> '+tag+'</div>'
     +'<div class="barres">'+svg+'</div>'
     +'<div class="l3">'+dim+(dim&&emp?" · ":"")+emp+'</div>';
 }
@@ -674,7 +685,7 @@ async function genererPlanche({articles,type,P,exemplaires,depart,bordure}){
   articles.forEach(a=>{for(let k=0;k<exemplaires;k++)liste.push(a);});
   const svgs={};
   for(const a of articles){if(!svgs[a.id])svgs[a.id]=await codeSvg(type,a.reference);}
-  const lenMax=Math.max(8,...articles.map(a=>String(a.reference).length));
+  const lenMax=Math.max(8,...articles.map(a=>refImprimee(a).length));
   const parPage=P.cols*P.rows;
   const pages=[];
   // chaque famille commence sur une nouvelle feuille ; "depart" ne s'applique qu'à la première
@@ -704,6 +715,7 @@ async function genererPlanche({articles,type,P,exemplaires,depart,bordure}){
     +'.txt{display:flex;flex-direction:column;justify-content:center;gap:.6mm;overflow:hidden}'
     +'.txt b,.l1 b{line-height:1.05;white-space:nowrap}'
     +'.txt span{font-size:7.5pt;color:#222;white-space:nowrap}'
+    +'.tag{font-style:normal;font-weight:700;font-size:8.5pt;white-space:nowrap;border:.3mm solid #000;border-radius:1mm;padding:0 1.2mm;align-self:flex-start}.tag.boite{background:#000;color:#fff}'
     +'.l1{text-align:center;overflow:hidden}'
     +'.l3{font-size:7pt;color:#222;text-align:center;white-space:nowrap;overflow:hidden}'
     +'</style></head><body>'+corps+'</body></html>';
@@ -756,6 +768,7 @@ function Etiquettes({articles,idsInitiaux,onFermer}){
         <button type="button" className="stk-chip" onClick={()=>setIds(new Set(articles.map(a=>a.id)))}>Tout</button>
         <button type="button" className="stk-chip" onClick={()=>setIds(new Set())}>Aucun</button>
         {famillesPresentes.length>1&&famillesPresentes.map(([f,l])=><button type="button" key={f} className="stk-chip" style={{fontWeight:700}} onClick={()=>setIds(new Set(l.map(a=>a.id)))}>Seulement : {LIB_FAMILLE[f]} ({l.length})</button>)}
+        {articles.some(a=>a.deuxStocks)&&[["boîtes",true],["étagère",false]].map(([lib,boite])=>{const l=articles.filter(a=>a.deuxStocks&&estBoite(a.reference)===boite);return <button type="button" key={lib} className="stk-chip" style={{fontWeight:700}} onClick={()=>setIds(new Set(l.map(a=>a.id)))}>Seulement : {lib} ({l.length})</button>;})}
         {series.map(s=><button type="button" key={s} className="stk-chip" onClick={()=>setIds(new Set(articles.filter(a=>serieDe(a.reference)===s).map(a=>a.id)))}>{s}</button>)}
       </div>
       <div className="stk-liste-sel">{famillesPresentes.map(([f,l])=><React.Fragment key={f}>{famillesPresentes.length>1&&<div className="stk-liste-titre">{LIB_FAMILLE[f]} ({l.length})</div>}{l.map(a=><label key={a.id}><input type="checkbox" checked={ids.has(a.id)} onChange={()=>basculer(a.id)}/>{a.reference}</label>)}</React.Fragment>)}</div>
@@ -790,6 +803,9 @@ function Etiquettes({articles,idsInitiaux,onFermer}){
 }
 
 // ─── Import du catalogue depuis Excel ────────────────────────────────────────────────────────────
+// Références déjà dans l'appli qui passent pour la première fois en deux stocks : leur quantité comptait boîte + étagère, il faut
+// donc la remettre à celle de l'étagère dans Excel, sinon les pièces de la boîte seraient comptées deux fois.
+const premieresSeparations=(lignes,existants)=>new Set(lignes.filter(l=>l.paire==="etagere"&&existants.has(cle(l.reference))&&!existants.has(cle(l.reference+SUFFIXE_BOITE))).map(l=>cle(l.reference)));
 async function executerImport({lignes,existants,majQte,partirMax,onEtat}){
   const parRef={};lignes.forEach(l=>{parRef[cle(l.reference)]=l;});
   // familles (GV2, circlips, boîtes à bornes, PAB, PE, condensateurs, divers) : rangées d'abord, pour qu'aucun article ne reste sans famille
@@ -822,6 +838,7 @@ async function executerImport({lignes,existants,majQte,partirMax,onEtat}){
     r.data.forEach(d=>avec.add(d.article_id));
   }
   const mouvements=[];let initiaux=0,corriges=0;
+  const separees=premieresSeparations(lignes,existants);
   rows.forEach(a=>{
     const l=parRef[cle(a.reference)];
     // partirMax : le stock de départ est le stock maximum (aucune alerte "à renouveler" au début), sinon celui d'Excel
@@ -829,8 +846,8 @@ async function executerImport({lignes,existants,majQte,partirMax,onEtat}){
     const courant=a.quantite||0;
     if(!avec.has(a.id)){
       if(cible!==courant){mouvements.push({article_id:a.id,type:"initial",delta:cible-courant,commentaire:"Import Excel"});initiaux++;}
-    }else if(majQte&&cible!==courant){
-      mouvements.push({article_id:a.id,type:"inventaire",delta:cible-courant,commentaire:"Mise à jour depuis Excel"});corriges++;
+    }else if((majQte||separees.has(cle(a.reference)))&&cible!==courant){
+      mouvements.push({article_id:a.id,type:"inventaire",delta:cible-courant,commentaire:separees.has(cle(a.reference))?"Séparation boîte / étagère":"Mise à jour depuis Excel"});corriges++;
     }
   });
   for(let i=0;i<mouvements.length;i+=200){
@@ -855,7 +872,7 @@ function ImportExcel({articles,onFermer,onTermine}){
     const fam=profilFamille(nom);
     setPrefixe(fam?"":(/^rlmt$|roulement/.test(normEnt(nom))?"6":""));
     setLigneMax(lect&&lect.arretLigne?String(lect.arretLigne-1):"");
-    setPartirMax(fam?false:!/^rlmt$|roulement/.test(normEnt(nom))); // hors roulements et familles : on démarre au stock maximum
+    setPartirMax(fam||(lect&&lect.deuxStocks)?false:!/^rlmt$|roulement/.test(normEnt(nom))); // hors roulements, familles et feuille à deux stocks (comptée) : on démarre au stock maximum
   };
   const [majQte,setMajQte]=useState(false);
   const [partirMax,setPartirMax]=useState(false);
@@ -899,6 +916,7 @@ function ImportExcel({articles,onFermer,onTermine}){
   const lignes=[...vues.values()];
   const nbDoublons=candidates.length-lignes.length;
   const nbNouveaux=lignes.filter(l=>!existants.has(cle(l.reference))).length;
+  const nbSeparees=premieresSeparations(lignes,existants).size;
   async function importer(){
     setEtape("import");setErreur(null);
     try{
@@ -920,7 +938,7 @@ function ImportExcel({articles,onFermer,onTermine}){
         <label><span>Références commençant par</span><input type="text" value={prefixe} onChange={e=>setPrefixe(e.target.value)} placeholder="vide = toutes (6 = roulements 6XXX)"/></label>
         <label><span>S'arrêter à la ligne n°</span><input type="text" inputMode="numeric" value={ligneMax} onChange={e=>setLigneMax(e.target.value.replace(/\D/g,""))} placeholder="vide = jusqu'au bout"/></label>
       </div>
-      {lecture&&lecture.arretLigne&&<div className="stk-info">« SPÉCIALE » repérée à la ligne {lecture.arretLigne} : par défaut, tout ce qui est en dessous n'est pas importé (la dernière ligne importée est la {lecture.arretLigne-1}). Vous pouvez changer la ligne ci-dessus.</div>}
+      {lecture&&lecture.arretLigne&&<div className="stk-info">« {lecture.arretMot} » repérée à la ligne {lecture.arretLigne} : par défaut, tout ce qui est en dessous n'est pas importé (la dernière ligne importée est la {lecture.arretLigne-1}). Vous pouvez changer la ligne ci-dessus.</div>}
       {lecture&&lecture.erreur&&<div className="stk-alerte">{lecture.erreur}</div>}
       {lecture&&!lecture.erreur&&<>
         <div className="stk-info"><strong>{lignes.length}</strong> référence{lignes.length>1?"s":""} à importer : <strong>{nbNouveaux}</strong> nouvelle{nbNouveaux>1?"s":""}, <strong>{lignes.length-nbNouveaux}</strong> déjà dans l'appli (catalogue mis à jour, quantités conservées).{lecture.ignorees>0&&<> {lecture.ignorees} ligne{lecture.ignorees>1?"s":""} de titre ignorée{lecture.ignorees>1?"s":""}.</>}{nbDoublons>0&&<> {nbDoublons} doublon{nbDoublons>1?"s":""} ignoré{nbDoublons>1?"s":""}.</>}</div>
@@ -929,7 +947,8 @@ function ImportExcel({articles,onFermer,onTermine}){
         {lignes.length>0&&<div style={{overflowX:"auto"}}><table className="stk-table"><thead><tr><th>Référence</th><th>Dimensions</th><th>Empl.</th><th>Mini</th><th>Maxi</th><th>Stock Excel</th><th>Prix</th></tr></thead><tbody>
           {lignes.slice(0,6).map(l=><tr key={l.reference}><td>{l.reference}</td><td>{l.dimensions||""}</td><td>{l.emplacement||""}</td><td>{l.stock_mini==null?"":l.stock_mini}</td><td>{l.stock_maxi==null?"":l.stock_maxi}</td><td>{l.stock==null?"":l.stock}</td><td>{fmtEuro(l.prix_unitaire)}</td></tr>)}
         </tbody></table>{lignes.length>6&&<p className="stk-aide" style={{marginTop:6}}>… et {lignes.length-6} autre{lignes.length-6>1?"s":""}.</p>}</div>}
-        {lecture.deuxStocks&&<p className="stk-aide">Feuille à deux stocks : le <strong>stock</strong> importé est « boîte + étagère » ; le <strong>stock voulu</strong> (voulu boîte + voulu étagère) est le stock à avoir : une référence est « à renouveler » dès qu'elle passe en dessous.</p>}
+        {lecture.deuxStocks&&<p className="stk-aide">Feuille à deux stocks : chaque référence donne <strong>deux articles</strong>, « NTK 16 » (étagère) et « NTK 16{SUFFIXE_BOITE} » (boîte), chacun avec son stock, son stock voulu et son étiquette. « À renouveler » se calcule sur le total des deux.</p>}
+        {nbSeparees>0&&<div className="stk-alerte"><strong>Première séparation boîte / étagère</strong> : {nbSeparees} référence{nbSeparees>1?"s":""} déjà dans l'appli {nbSeparees>1?"passent":"passe"} en deux stocks. {nbSeparees>1?"Leurs quantités sont remises":"Sa quantité est remise"} à celles de votre feuille.</div>}
         <label style={{display:"flex",alignItems:"flex-start",gap:10,fontSize:14}}><input type="checkbox" checked={partirMax} onChange={e=>setPartirMax(e.target.checked)} style={{width:22,height:22,minHeight:0,padding:0,flex:"none",marginTop:2}}/><span><strong>Démarrer au stock maximum</strong> : le stock de départ des nouvelles références est leur maximum (aucune alerte « à renouveler » au début) au lieu du « Stock » d'Excel.</span></label>
         <p className="stk-aide">Sinon, au premier import, le « Stock » d'Excel devient le stock de départ de chaque nouvelle référence.</p>
         <label style={{display:"flex",alignItems:"flex-start",gap:10,fontSize:14}}><input type="checkbox" checked={majQte} onChange={e=>setMajQte(e.target.checked)} style={{width:22,height:22,minHeight:0,padding:0,flex:"none",marginTop:2}}/><span>Remettre aussi les quantités des références déjà suivies au « Stock » d'Excel (enregistré comme un inventaire dans l'historique). À éviter une fois l'appli utilisée.</span></label>
@@ -1074,8 +1093,8 @@ function FicheArticle({article,techs,sessionTech,depuisScan,onFermer,onChange,on
   const etatStock=stock<=0?"vide":reco?"bas":"";
   return(<Feuille titre={article.reference} onFermer={onFermer}>
     <div className="stk-stock">
-      <div><span className="stk-lib" style={{marginBottom:2}}>En stock</span><span className={"stk-stock-n "+etatStock}>{stock}</span>{!STOCK_FIGE&&reco&&<span className="stk-badge">À recommander : {qteARecommander(article)}</span>}{stock<=0&&<span className="stk-badge stk-badge--r">Rupture</span>}</div>
-      <div style={{fontSize:13,color:"#6B7280",textAlign:"right"}}>{article.groupe&&<div style={{color:"#1B4F8A",fontWeight:700}}>{libelleGroupe(article," + ")} : {qteEff(article)} en tout</div>}{libSeuils(article)&&<div>{libSeuils(article)}</div>}{article.prix_unitaire!=null&&<div>{fmtEuro(article.prix_unitaire)} / pièce · valeur {fmtEuro(stock*article.prix_unitaire)}</div>}</div>
+      <div><span className="stk-lib" style={{marginBottom:2}}>En stock</span><span className={"stk-stock-n "+etatStock}>{stock}</span>{!stockEnPause()&&reco&&alerteStock(familleDe(article.reference))&&<span className="stk-badge">À recommander : {qteARecommander(article)}</span>}{stock<=0&&<span className="stk-badge stk-badge--r">Rupture</span>}</div>
+      <div style={{fontSize:13,color:"#6B7280",textAlign:"right"}}>{article.groupe&&<div style={{color:"#1B4F8A",fontWeight:700}}>{article.deuxStocks?"Boîte "+article.qteBoite+" · Étagère "+article.qteEtagere:libelleGroupe(article," + ")} : {qteEff(article)} en tout</div>}{libSeuils(article)&&<div>{libSeuils(article)}</div>}{article.prix_unitaire!=null&&<div>{fmtEuro(article.prix_unitaire)} / pièce · valeur {fmtEuro(stock*article.prix_unitaire)}</div>}</div>
     </div>
     <div className="stk-infos">
       {article.dimensions&&<div><b>Dimensions</b>{article.dimensions}</div>}
@@ -1083,8 +1102,8 @@ function FicheArticle({article,techs,sessionTech,depuisScan,onFermer,onChange,on
       {(article.fournisseur1||article.fournisseur2||article.fournisseur3)&&<div><b>Fournisseurs</b>{[article.fournisseur1,article.fournisseur2,article.fournisseur3].filter(Boolean).join(" · ")}</div>}
       {article.prix_unitaire!=null&&Number(article.prix_unitaire)>0&&<div><b>Prix unitaire</b>{fmtEuro(article.prix_unitaire)}</div>}
     </div>
-    {!STOCK_FIGE&&onModifier&&<div><button type="button" className="stk-btn stk-btn--s" onClick={()=>onModifier(article)}>✏️ Modifier le nom et les infos</button></div>}
-    {!STOCK_FIGE&&<>
+    {!stockEnPause()&&onModifier&&<div><button type="button" className="stk-btn stk-btn--s" onClick={()=>onModifier(article)}>✏️ Modifier le nom et les infos</button></div>}
+    {!stockEnPause()&&<>
     <div className="stk-seg" role="group" aria-label="Type de mouvement">
       {[["sortie","Sortie"],["entree","Entrée"],["inventaire","Inventaire"]].map(([m,l])=><button type="button" key={m} className={mode===m?"on "+m:""} aria-pressed={mode===m} onClick={()=>changerMode(m)}>{l}</button>)}
     </div>
@@ -1124,10 +1143,10 @@ function FicheArticle({article,techs,sessionTech,depuisScan,onFermer,onChange,on
       </div>
       <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
         <button type="button" className="stk-btn stk-btn--s" onClick={()=>onEtiquette(article)}>🏷 Imprimer l'étiquette</button>
-        {!STOCK_FIGE&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>onAssocier(article)}>📷 Associer un code fabricant</button>}
+        {!stockEnPause()&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>onAssocier(article)}>📷 Associer un code fabricant</button>}
       </div>
     </div>
-    {!STOCK_FIGE&&onSupprimer&&(suppr
+    {!stockEnPause()&&onSupprimer&&(suppr
       ?<div className="stk-alerte" style={{display:"flex",flexDirection:"column",gap:10}}>
         <div><strong>Supprimer « {article.reference} » ?</strong> Son historique ({suppr.nb==null?"…":suppr.nb+" mouvement"+(suppr.nb>1?"s":"")}) et ses codes associés sont effacés aussi, et le stock actuel ({stock}) disparaît. C'est définitif.</div>
         {suppr.erreur&&<div><strong>{suppr.erreur}</strong></div>}
@@ -1548,7 +1567,8 @@ function SessionInventaire({articles,techs,qui,setQui,onFermer,onFini,recharger,
 // La douchette Bluetooth/USB « clavier » tape le code puis Entrée. Ici l'écran écoute tout le clavier (aucun champ à sélectionner) :
 // une rafale rapide de caractères = un scan. Un scan enregistre tout de suite 1 pièce (sortie par défaut) ; deux étiquettes de commande
 // (QR « ENTRÉE » et « SORTIE », plus « ANNULER » pour défaire le dernier scan) changent de mode. L'auteur est la personne qui a ouvert l'appli.
-const CMD_POSTE={entree:"PMV ENTREE",sortie:"PMV SORTIE",annuler:"PMV ANNULER"};
+const CMD_POSTE={entree:"PMV ENTREE",sortie:"PMV SORTIE",annuler:"PMV ANNULER",remplir:"PMV REMPLIR"};
+const REMPLISSAGE="Remplissage boîte"; // commentaire des deux mouvements d'un remplissage (étagère -1, boîte +1)
 const CLE_POSTE_AUTO="pmv_stock_poste_auto"; // ouverture automatique du poste sur cet appareil
 const DELAI_RETOUR_SORTIE=120000;            // sans scan pendant 2 min, retour au mode SORTIE (évite d'oublier le mode ENTRÉE)
 function son(freq,duree,fois){
@@ -1582,7 +1602,8 @@ async function htmlCommandesPoste(){
     {titre:"Au poste (pour tout le monde)",codes:[
       {titre:"ENTRÉE",contenu:CMD_POSTE.entree,couleur:"#22863A",texte:"Passer en mode ENTRÉE (arrivée de pièces)"},
       {titre:"SORTIE",contenu:CMD_POSTE.sortie,couleur:"#D73A49",texte:"Revenir en mode SORTIE (pièces prises)"},
-      {titre:"ANNULER",contenu:CMD_POSTE.annuler,couleur:"#4B5563",texte:"Annuler le dernier scan"}]},
+      {titre:"ANNULER",contenu:CMD_POSTE.annuler,couleur:"#4B5563",texte:"Annuler le dernier scan"},
+      {titre:"REMPLIR LA BOÎTE",contenu:CMD_POSTE.remplir,couleur:"#6D28D9",texte:"Le scan suivant passe 1 pièce de l'étagère à la boîte"}]},
     {titre:"Mode mémoire (scanner sans que le poste soit ouvert)",intro:"La douchette garde les scans (LED bleue) ; le soir, fenêtre « Gestion de stock » au premier plan : ENVOYER LES SCANS, vérifier le résumé, puis VIDER LA MÉMOIRE.",codes:[
       {titre:"MODE MÉMOIRE",contenu:CMD_DOUCHETTE.memoire,couleur:"#1B4F8A",texte:"La douchette mémorise les scans. À scanner une fois, la mémoire étant vide."},
       {titre:"ENVOYER LES SCANS",contenu:CMD_DOUCHETTE.envoyer,couleur:"#1B4F8A",texte:"Envoie d'un coup les scans mémorisés (fenêtre au premier plan)."},
@@ -1652,11 +1673,14 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
   const [attente,setAttente]=useState(0);
   const [bilan,setBilan]=useState(null);
   const changerMode=m=>{modeRef.current=m;setMode(m);};
+  const [remplir,setRemplir]=useState(false);const remplirRef=useRef(false); // « Remplir la boîte » : vaut pour le seul scan suivant
+  const armerRemplissage=v=>{remplirRef.current=v;setRemplir(v);};
   const majHisto=fn=>{const n=fn(histoRef.current);histoRef.current=n;setHisto(n);};
   const planifierRechargement=()=>{clearTimeout(rechargement.current);rechargement.current=setTimeout(()=>{onChange();},1500);};
   const armerInactivite=()=>{
     clearTimeout(inactif.current);
     inactif.current=setTimeout(()=>{
+      if(remplirRef.current){armerRemplissage(false);setDernier({genre:"cmd",titre:"Remplissage abandonné",detail:"Aucun scan depuis 2 minutes."});}
       if(modeRef.current==="entree"){changerMode("sortie");setDernier({genre:"cmd",titre:"Retour en mode SORTIE",detail:"Aucun scan depuis 2 minutes."});}
     },DELAI_RETOUR_SORTIE);
   };
@@ -1682,14 +1706,41 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
     if(type==="sortie"&&apres!==null&&apres<0)son(300,0.25,2);else if(type==="entree")son(1320,0.09,2);else son(1040,0.09,1);
     planifierRechargement();
   }
+  // deux mouvements enregistrés ensemble (ou aucun) : remplissage d'une boîte, ou son annulation
+  async function mouvementsLies(lignes){
+    const r=await appel("POST","stock_mouvements",lignes.map(l=>({...l,chantier:null,utilisateur:opRef.current||"Poste"})),"return=representation");
+    return r.ok&&Array.isArray(r.data)&&r.data.length===lignes.length?r.data:null;
+  }
+  async function transferer(a){
+    if(!opRef.current&&!modePoste){setDernier({genre:"err",titre:"Opérateur ?",detail:"Choisissez l'opérateur en haut de l'écran, puis rescannez « REMPLIR LA BOÎTE » et l'étiquette."});son(300,0.25,2);return;}
+    const paire=a.deuxStocks?articlesRef.current.filter(x=>x.groupe===a.groupe):[];
+    const etagere=paire.find(x=>!estBoite(x.reference)),boite=paire.find(x=>estBoite(x.reference));
+    if(!etagere||!boite){setDernier({genre:"err",titre:"Pas de boîte",detail:a.reference+" n'a qu'un seul stock : rien n'a été déplacé."});son(300,0.25,2);return;}
+    const data=await mouvementsLies([{article_id:etagere.id,type:"sortie",delta:-1,commentaire:REMPLISSAGE},{article_id:boite.id,type:"entree",delta:1,commentaire:REMPLISSAGE}]);
+    if(!data){setDernier({genre:"err",titre:"Non enregistré",detail:etagere.reference+" : connexion ? Rescannez « REMPLIR LA BOÎTE » et l'étiquette."});son(300,0.25,2);return;}
+    const resteEtagere=await quantiteDe(etagere.id),dansBoite=await quantiteDe(boite.id);
+    majHisto(h=>[{cle:data[0].id,ref:etagere.reference,delta:1,paire:[{article_id:etagere.id,delta:-1},{article_id:boite.id,delta:1}],t:Date.now(),annule:false}].concat(h).slice(0,15));
+    setDernier({genre:"remplir",ref:etagere.reference,etagere:resteEtagere,boite:dansBoite});
+    serie.current.ok++;
+    if(resteEtagere!==null&&resteEtagere<0)son(300,0.25,2);else son(1320,0.09,3);
+    planifierRechargement();
+  }
   async function annulerLigne(h){
     if(!h||h.annule)return;
-    const a=articlesRef.current.find(x=>x.id===h.article_id);
-    if(!a)return;
-    const m=await mouvement(a,"annulation",-h.delta,"Annulation d'un scan");
-    if(!m){setDernier({genre:"err",titre:"Annulation non enregistrée",detail:"Connexion ? Réessayez."});son(300,0.25,2);return;}
+    let detail;
+    if(h.paire){
+      const data=await mouvementsLies(h.paire.map(p=>({article_id:p.article_id,type:"annulation",delta:-p.delta,commentaire:"Annulation remplissage boîte"})));
+      if(!data){setDernier({genre:"err",titre:"Annulation non enregistrée",detail:"Connexion ? Réessayez."});son(300,0.25,2);return;}
+      detail=h.ref+" : la pièce est revenue sur l'étagère";
+    }else{
+      const a=articlesRef.current.find(x=>x.id===h.article_id);
+      if(!a)return;
+      const m=await mouvement(a,"annulation",-h.delta,"Annulation d'un scan");
+      if(!m){setDernier({genre:"err",titre:"Annulation non enregistrée",detail:"Connexion ? Réessayez."});son(300,0.25,2);return;}
+      detail=h.ref+" : "+(m.apres!==null?"stock remis à "+m.apres:"mouvement annulé");
+    }
     majHisto(l=>l.map(x=>x.cle===h.cle?{...x,annule:true}:x));
-    setDernier({genre:"cmd",titre:"↩ Annulé",detail:h.ref+" : "+(m.apres!==null?"stock remis à "+m.apres:"mouvement annulé")});
+    setDernier({genre:"cmd",titre:"↩ Annulé",detail});
     son(700,0.12,1);
     serie.current.annul++;
     planifierRechargement();
@@ -1701,9 +1752,11 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
     if(maintenant-serie.current.t>5000){serie.current={n:0,t:maintenant,ok:0,annul:0,inconnus:[]};setBilan(null);}
     serie.current.n++;serie.current.t=maintenant;
     const c=cle(code);
-    if(c===CMD_POSTE.entree){changerMode("entree");setDernier({genre:"cmd",titre:"Mode ENTRÉE",detail:"Les scans suivants ajoutent des pièces au stock."});son(1320,0.09,2);return;}
-    if(c===CMD_POSTE.sortie){changerMode("sortie");setDernier({genre:"cmd",titre:"Mode SORTIE",detail:"Les scans suivants retirent des pièces du stock."});son(880,0.09,1);return;}
+    if(c===CMD_POSTE.remplir){armerRemplissage(true);setDernier({genre:"cmd",titre:"Remplir la boîte",detail:"Scannez la référence : 1 pièce passe de l'étagère à la boîte."});son(880,0.09,2);return;}
+    if(c===CMD_POSTE.entree){armerRemplissage(false);changerMode("entree");setDernier({genre:"cmd",titre:"Mode ENTRÉE",detail:"Les scans suivants ajoutent des pièces au stock."});son(1320,0.09,2);return;}
+    if(c===CMD_POSTE.sortie){armerRemplissage(false);changerMode("sortie");setDernier({genre:"cmd",titre:"Mode SORTIE",detail:"Les scans suivants retirent des pièces du stock."});son(880,0.09,1);return;}
     if(c===CMD_POSTE.annuler){
+      if(remplirRef.current){armerRemplissage(false);setDernier({genre:"cmd",titre:"Remplissage abandonné",detail:"Rien n'a été déplacé."});son(700,0.12,1);return;}
       const h=histoRef.current.find(x=>!x.annule);
       if(!h){setDernier({genre:"err",titre:"Rien à annuler",detail:"Aucun scan enregistré depuis l'ouverture du poste."});son(300,0.25,2);return;}
       await annulerLigne(h);return;
@@ -1713,8 +1766,9 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
       const r=await appel("GET","stock_codes?code=eq."+encodeURIComponent(code)+"&select=article_id");
       if(r.ok&&Array.isArray(r.data)&&r.data[0])a=articlesRef.current.find(x=>x.id===r.data[0].article_id);
     }
+    const remplissage=remplirRef.current;armerRemplissage(false);
     if(!a){serie.current.inconnus.push(code);setDernier({genre:"err",titre:"Code inconnu",detail:code,code});son(300,0.25,2);return;}
-    await enregistrer(a);
+    if(remplissage)await transferer(a);else await enregistrer(a);
   }
   const traiterRef=useRef(traiter);traiterRef.current=traiter;
   // fin de chaque scan traité : compteur d'attente et, 4 s après le dernier d'une série d'au moins 3 scans, résumé de l'envoi groupé
@@ -1789,6 +1843,7 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
         <div style={{fontSize:grand,fontWeight:800,letterSpacing:".02em"}}>{sortie?"📤 SORTIE":"📥 ENTRÉE"}</div>
         <div style={{fontSize:13,opacity:.92}}>{sortie?"Chaque scan retire 1 pièce. Scannez l'étiquette « ENTRÉE » pour recevoir des pièces.":"Chaque scan ajoute 1 pièce. Scannez l'étiquette « SORTIE » pour revenir (retour automatique après 2 min sans scan)."}</div>
       </div>
+      {remplir&&<div role="status" style={{borderRadius:14,background:"#6D28D9",color:"#fff",padding:"12px 16px",textAlign:"center",fontWeight:800,fontSize:"clamp(18px,5vw,26px)"}}>🔁 REMPLIR LA BOÎTE : scannez la référence</div>}
       {attente>1&&<div className="stk-msg ok">⏳ {attente} scans en cours de traitement…</div>}
       {bilan&&<div style={{background:"#EEF4FF",border:"2px solid #1B4F8A",borderRadius:14,padding:"14px 16px"}}>
         <div style={{fontSize:"clamp(20px,5vw,28px)",fontWeight:800,color:"#1B4F8A"}}>📥 Envoi groupé terminé</div>
@@ -1802,10 +1857,17 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
       </div>}
       {dernier&&dernier.genre==="ok"&&<div className="flash" style={{background:dernier.apres!==null&&dernier.apres<0&&dernier.type==="sortie"?"#FFF8E1":"#E9F6EC",border:"2px solid "+(dernier.apres!==null&&dernier.apres<0&&dernier.type==="sortie"?"#E8720C":"#22863A"),borderRadius:14,padding:"14px 16px"}}>
         <div style={{fontSize:13,fontWeight:700,color:dernier.type==="sortie"?"#B42318":"#1B6B2E"}}>✓ {dernier.type==="sortie"?"Sortie −1":"Entrée +1"} enregistrée</div>
-        <div style={{fontFamily:MONO,fontSize:grand,fontWeight:800,wordBreak:"break-word"}}>{dernier.article.reference}</div>
+        <div style={{fontFamily:MONO,fontSize:grand,fontWeight:800,wordBreak:"break-word"}}>{dernier.article.deuxStocks?refSansBoite(dernier.article.reference):dernier.article.reference}</div>
+        {dernier.article.deuxStocks&&<div style={{fontSize:"clamp(18px,5vw,26px)",fontWeight:800,color:"#1B4F8A"}}>{estBoite(dernier.article.reference)?"BOÎTE":"ÉTAGÈRE"}</div>}
         <div className="stk-sub">{[dernier.article.dimensions,dernier.article.emplacement&&"Empl. "+dernier.article.emplacement].filter(Boolean).join(" · ")}</div>
         {dernier.apres!==null&&<div style={{fontSize:"clamp(20px,5vw,30px)",fontWeight:700,marginTop:6}}>Stock {dernier.avant} → <b>{dernier.apres}</b></div>}
         {dernier.apres!==null&&dernier.apres<0&&dernier.type==="sortie"&&<div style={{color:"#B42318",fontWeight:700,marginTop:4}}>Stock insuffisant dans la base : à vérifier lors d'un inventaire.</div>}
+      </div>}
+      {dernier&&dernier.genre==="remplir"&&<div className="flash" style={{background:"#F5F3FF",border:"2px solid #6D28D9",borderRadius:14,padding:"14px 16px"}}>
+        <div style={{fontSize:13,fontWeight:700,color:"#5B21B6"}}>✓ 1 pièce passée de l'étagère à la boîte</div>
+        <div style={{fontFamily:MONO,fontSize:grand,fontWeight:800,wordBreak:"break-word"}}>{dernier.ref}</div>
+        {dernier.boite!==null&&dernier.etagere!==null&&<div style={{fontSize:"clamp(20px,5vw,30px)",fontWeight:700,marginTop:6}}>Boîte <b>{dernier.boite}</b> · Étagère <b>{dernier.etagere}</b></div>}
+        {dernier.etagere!==null&&dernier.etagere<0&&<div style={{color:"#B42318",fontWeight:700,marginTop:4}}>Plus rien sur l'étagère d'après la base : à vérifier lors d'un inventaire.</div>}
       </div>}
       {dernier&&dernier.genre==="cmd"&&<div style={{background:"#EEF4FF",border:"2px solid #1B4F8A",borderRadius:14,padding:"14px 16px"}}>
         <div style={{fontSize:"clamp(22px,6vw,34px)",fontWeight:800,color:"#1B4F8A"}}>{dernier.titre}</div>
@@ -1820,8 +1882,8 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
         <span className="stk-lib">Scans depuis l'ouverture</span>
         <div className="stk-histo" style={{background:"#fff",border:"1px solid #E2E6EA",borderRadius:12,padding:"2px 12px",marginTop:4}}>{histo.map(h=><div key={h.cle} style={{opacity:h.annule?.5:1,alignItems:"center"}}>
           <span className="d" style={{minWidth:70}}>{heure(h.t)}</span>
-          <span className={"q "+(h.delta<0?"neg":"pos")}>{h.delta>0?"+":""}{h.delta}</span>
-          <span style={{flex:1,minWidth:0,textDecoration:h.annule?"line-through":"none"}}><b style={{fontFamily:MONO}}>{h.ref}</b>{h.annule?" · annulé":""}</span>
+          <span className={"q "+(h.delta<0?"neg":"pos")}>{h.paire?"⇄":(h.delta>0?"+":"")+h.delta}</span>
+          <span style={{flex:1,minWidth:0,textDecoration:h.annule?"line-through":"none"}}><b style={{fontFamily:MONO}}>{h.ref}</b>{h.paire?" · vers la boîte":""}{h.annule?" · annulé":""}</span>
           {!h.annule&&<button type="button" className="stk-btn stk-btn--s" style={{minHeight:40}} onClick={()=>{chaine.current=chaine.current.then(()=>annulerLigne(h)).catch(()=>{});}} aria-label={"Annuler "+h.ref}>↩</button>}
         </div>)}</div>
       </div>}
@@ -1831,13 +1893,14 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
       <details style={{fontSize:13,color:"#374151"}}><summary style={{cursor:"pointer",fontWeight:700}}>Mode mémoire : scanner sans que cette fenêtre soit ouverte</summary>
         <ol style={{margin:"6px 0 0",paddingLeft:20,lineHeight:1.5}}>
           <li>Scannez « MODE MÉMOIRE » (une fois) : la douchette garde les scans, LED bleue à chaque scan.</li>
-          <li>Scannez normalement toute la journée (ENTRÉE, SORTIE, ANNULER comme d'habitude).</li>
+          <li>Scannez normalement toute la journée (ENTRÉE, SORTIE, ANNULER, REMPLIR LA BOÎTE comme d'habitude).</li>
+          <li><strong>Après ENTRÉE, rescannez toujours SORTIE</strong> : en mode mémoire, le retour automatique après 2 minutes ne joue pas.</li>
           <li>Le soir, mettez cette fenêtre au premier plan, puis scannez « ENVOYER LES SCANS ».</li>
           <li>Vérifiez le résumé « Envoi groupé terminé », puis scannez « VIDER LA MÉMOIRE » (et « MODE MÉMOIRE » si la LED redevient verte).</li>
         </ol>
       </details>
       <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-        <button type="button" className="stk-btn stk-btn--s" disabled={imprEnCours} onClick={()=>imprimerCommandes(false)} style={{flex:"1 1 200px"}}>🖨 Imprimer les étiquettes (ENTRÉE, SORTIE, ANNULER, mode mémoire)</button>
+        <button type="button" className="stk-btn stk-btn--s" disabled={imprEnCours} onClick={()=>imprimerCommandes(false)} style={{flex:"1 1 200px"}}>🖨 Imprimer les étiquettes (ENTRÉE, SORTIE, ANNULER, REMPLIR, mode mémoire)</button>
         <button type="button" className="stk-btn stk-btn--s" disabled={imprEnCours} onClick={()=>imprimerCommandes(true)} style={{flex:"1 1 200px"}}>⬇ Télécharger (à imprimer depuis le PC)</button>
       </div>
     </div>
@@ -1852,10 +1915,10 @@ function PosteDouchette({articles,techs,quiInit,setQui,modePoste,onFermer,onChan
 function LigneLecture({a,onOuvrir,cmd}){
   const tot=qteEff(a),r=aRecommander(a),etat=tot<=0?"vide":r?"bas":"";
   return(<button type="button" className={"stk-lr "+etat} onClick={()=>onOuvrir(a.id)}>
-    <div className="c-ref"><span className="stk-ref">{a.reference}</span>{!STOCK_FIGE&&r&&tot>0&&!cmd&&<span className="stk-badge">À renouveler</span>}{cmd&&<span className="stk-badge" style={cmd.retard?{background:"#FFF1F2",color:"#B42318",borderColor:"#F4B4BC"}:{background:"#EEF4FF",color:"#1B4F8A",borderColor:"#AFC6E6"}}>📦 En commande : {cmd.reste} · prévu {tot+cmd.reste}{cmd.retard?" · ⏰ "+cmd.jours+" j":""}</span>}{tot<=0&&<span className="stk-badge stk-badge--r">Rupture</span>}</div>
+    <div className="c-ref"><span className="stk-ref">{a.deuxStocks?refSansBoite(a.reference):a.reference}</span>{a.deuxStocks&&<span className={"stk-badge "+(estBoite(a.reference)?"stk-badge--boite":"stk-badge--etag")}>{estBoite(a.reference)?"Boîte":"Étagère"}</span>}{!stockEnPause()&&a.deuxStocks&&estBoite(a.reference)&&(a.quantite||0)<(a.voulueBoite||0)&&a.qteEtagere>0&&<span className="stk-badge">À remplir</span>}{!stockEnPause()&&alerteStock(familleDe(a.reference))&&r&&tot>0&&!cmd&&<span className="stk-badge">À renouveler</span>}{cmd&&<span className="stk-badge" style={cmd.retard?{background:"#FFF1F2",color:"#B42318",borderColor:"#F4B4BC"}:{background:"#EEF4FF",color:"#1B4F8A",borderColor:"#AFC6E6"}}>📦 En commande : {cmd.reste} · prévu {tot+cmd.reste}{cmd.retard?" · ⏰ "+cmd.jours+" j":""}</span>}{tot<=0&&<span className="stk-badge stk-badge--r">Rupture</span>}</div>
     <div className="c-dim">{a.dimensions||""}</div>
     <div className="c-emp">{a.emplacement||""}</div>
-    <div className={"c-qte stk-qte "+etat}>{a.quantite||0}{a.groupe&&<small>les 2 : {tot}</small>}</div>
+    <div className={"c-qte stk-qte "+etat}>{a.quantite||0}{a.groupe&&<small>{a.deuxStocks?"total":"les 2"} : {tot}</small>}</div>
     <div className="c-mini">{a.stock_mini==null?"":a.stock_mini}</div>
     <div className="c-maxi">{a.stock_maxi==null?"":a.stock_maxi}</div>
     <div className="c-meta">{[a.emplacement&&"Empl. "+a.emplacement,libSeuils(a).replace(" (les 2 réunis)","")].filter(Boolean).join(" · ")}</div>
@@ -1877,7 +1940,7 @@ function ListeArticles({lignes,parFamille,edition,brouillonDe,modifie,erreurs,on
   return(<div className="stk-lt">
     <div className="stk-lh" aria-hidden="true"><span>Référence</span><span>Dimensions ou description</span><span>Emplacement</span><span>Stock</span><span>Mini</span><span>Maxi</span></div>
     {groupes.map(([f,l])=><React.Fragment key={f||"liste"}>
-      {f&&<div className="stk-lg">{LIB_FAMILLE[f]} ({l.length})</div>}
+      {f&&<div className="stk-lg">{LIB_FAMILLE[f]} ({nbRefs(l)})</div>}
       {l.map(a=>edition
         ?<LigneEdition key={a.id} a={a} b={brouillonDe(a)} chg={modifie(a)} erreur={erreurs[a.id]} onChamp={onChamp} onOuvrir={onOuvrir}/>
         :<LigneLecture key={a.id} a={a} onOuvrir={onOuvrir} cmd={commandeDe?commandeDe(a):null}/>)}
@@ -1910,7 +1973,8 @@ function FournisseursPrix({articles,familleInit,recharger,afficherToast,onFermer
   };
   const changer=(id,champ,v)=>{setSaisies(p=>({...p,[id]:{...(p[id]||{}),[champ]:v}}));setErreurs(p=>{if(!p[id])return p;const n={...p};delete n[id];return n;});};
   const canoniser=(id,champ,v)=>{const t=String(v||"").trim();const c=t?canon[cle(t)]:null;if(c&&c!==v)changer(id,champ,c);else if(t!==v)changer(id,champ,t);};
-  const dansFamille=articles.filter(a=>fam==="toutes"||familleDe(a.reference)===fam);
+  // la boîte d'une garniture a les mêmes fournisseurs et prix que l'étagère : une seule ligne ici
+  const dansFamille=articles.filter(a=>!estBoite(a.reference)&&(fam==="toutes"||familleDe(a.reference)===fam));
   const sansPrix=a=>!(Number(a.prix_unitaire)>0),sansFourn=a=>!String(a.fournisseur1||"").trim(),un=a=>!!String(a.fournisseur1||"").trim()&&!String(a.fournisseur2||"").trim();
   const q=cle(rech);
   const liste=dansFamille.filter(a=>(filtre==="tous"||(filtre==="sansPrix"&&sansPrix(a))||(filtre==="sansFourn"&&sansFourn(a))||(filtre==="un"&&un(a)))
@@ -1986,8 +2050,36 @@ function FournisseursPrix({articles,familleInit,recharger,afficherToast,onFermer
   </Feuille>);
 }
 
+// Mettre le stock en pause ou le remettre en service (administrateur, demande du 28/12/2026) : un seul réglage pour tous les appareils.
+const CHOIX_ETAT=[
+  ["garnitures","▶ En service, alertes garnitures seulement","Conseillé pour démarrer : seules les garnitures mécaniques arrivent dans « À renouveler », le tableau de bord et le mail du matin."],
+  ["actif","▶ En service, alertes de tout le stock","Roulements et autres familles compris : leurs quantités doivent être à jour."],
+  ["pause","⏸ En pause","Aucune quantité ne change (ni scan, ni saisie, ni import) et aucune alerte de stock n'est envoyée."],
+];
+function ChoixEtatStock({etat,onFermer,onFait}){
+  const [enCours,setEnCours]=useState(false);
+  const [erreur,setErreur]=useState(null);
+  async function choisir(v){
+    if(v===etat){onFermer();return;}
+    setEnCours(true);setErreur(null);
+    if(await ecrireEtatStock(v))onFait(v);
+    else{setEnCours(false);setErreur("Le réglage n'a pas pu être enregistré (connexion ?). Rien n'a changé.");}
+  }
+  return(<Feuille titre="Gestion de stock : pause ou service" onFermer={onFermer}>
+    <p className="stk-aide">Le choix vaut pour tous les appareils. La liste et les étiquettes restent consultables dans tous les cas.</p>
+    {etat==="pause"&&<div className="stk-alerte">Les quantités datent d'avant la pause : après la remise en service, importez votre feuille (bouton « Importer Excel ») ou faites un inventaire avant de compter dessus.</div>}
+    {CHOIX_ETAT.map(([v,titre,aide])=><button type="button" key={v} className={"stk-btn"+(v===etat?" stk-btn--p":"")} disabled={enCours} aria-pressed={v===etat} onClick={()=>choisir(v)} style={{textAlign:"left",height:"auto",padding:"10px 14px"}}>
+      <span style={{display:"block",fontWeight:800}}>{titre}{v===etat?" (actuel)":""}</span>
+      <span style={{display:"block",fontWeight:400,fontSize:13,marginTop:3}}>{aide}</span>
+    </button>)}
+    {erreur&&<div className="stk-alerte">{erreur}</div>}
+  </Feuille>);
+}
+
 export default function PageStock({techs,sessionTech,admin,modePoste}){
-  const fige=STOCK_FIGE; // stock en pause : consultation seulement
+  const etatGestion=useEtatStock();
+  const fige=etatGestion==="pause"; // stock en pause : consultation seulement
+  const [choixEtat,setChoixEtat]=useState(false);
   const {articles,disponible,recharger}=useStock();
   const liste=(techs||[]).filter(t=>t!=="Autre");
   const [qui,setQuiEtat]=useState(()=>{
@@ -2043,13 +2135,13 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
     const m=await lireEntreesDepuis(l.carte);if(m)setMouvEntrees(m);
   },[]);
   useEffect(()=>{if(disponible){chargerRecents();chargerDemandes();chargerCommandes();}},[disponible,chargerRecents,chargerDemandes,chargerCommandes]);
-  // le poste douchette s'ouvre tout seul si la tablette l'a demandé (une seule fois à l'ouverture du Stock)
+  // le poste douchette s'ouvre tout seul si la tablette l'a demandé (une seule fois à l'ouverture du Stock, quand le stock est en service)
   useEffect(()=>{
-    if(posteAutoFait.current||disponible!==true||!articles.length)return;
+    if(posteAutoFait.current||fige||disponible!==true||!articles.length)return;
     posteAutoFait.current=true;
     let auto=false;try{auto=localStorage.getItem(CLE_POSTE_AUTO)==="1";}catch(e){/* facultatif */}
-    if(!fige&&(auto||modePoste))setPoste(true);
-  },[disponible,articles.length]);
+    if(auto||modePoste)setPoste(true);
+  },[disponible,articles.length,fige]);
   const apresMouvement=useCallback(async()=>{await recharger();chargerRecents();chargerCommandes();},[recharger,chargerRecents,chargerCommandes]); // chaque entrée (douchette comprise) fait avancer les commandes en cours
 
   const article=ficheId?articles.find(a=>a.id===ficheId):null;
@@ -2061,7 +2153,7 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
   const q=cle(recherche);
   const catalogue=base.filter(a=>serie==="toutes"||serieDe(a.reference)===serie);
   const listeAffichee=q?catalogue.filter(a=>cle(a.reference).includes(q)||cle(a.dimensions).includes(q)||cle(a.emplacement).includes(q)):catalogue; // la recherche filtre la liste elle-même
-  const reco=base.filter(a=>aRecommander(a)&&estPrincipal(a)).sort((a,b)=>{
+  const reco=base.filter(a=>aRecommander(a)&&estPrincipal(a)&&alerteStock(familleDe(a.reference))).sort((a,b)=>{
     const va=qteEff(a)<=0?0:1,vb=qteEff(b)<=0?0:1;
     return va-vb||(qteEff(a)/(miniEff(a)||1))-(qteEff(b)/(miniEff(b)||1))||triRef(a,b);
   });
@@ -2247,9 +2339,12 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
     <div className="stk-barre">
       <div className="stk-tete"><h2>🗃 Stock</h2><p className="stk-sous">{fige?"Consultation seulement.":"Scannez, le reste suit. Le catalogue vient d'Excel."}</p></div>
       {!fige&&<select className="stk-select" value={qui||""} onChange={e=>setQui(e.target.value||null)} aria-label="Opérateur"><option value="">Opérateur ?</option>{liste.map(t=><option key={t} value={t}>{t}</option>)}</select>}
+      {admin&&disponible===true&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>setChoixEtat(true)}>{fige?"▶ Remettre en service":"⏸ Pause / service"}</button>}
     </div>
     {disponible===null&&<p className="stk-aide">Chargement…</p>}
-    {fige&&<div className="stk-vide" role="status" style={{marginTop:12,marginBottom:12,borderColor:"#E8720C",background:"#FFF8E1",color:"#8A4B00"}}><div><strong>⏸ La gestion de stock est en pause.</strong><br/>Aucune quantité ne change : ni entrée, sortie, inventaire ou douchette, ni décompte depuis les fiches. Aucune alerte de stock n'est envoyée.</div></div>}
+    {fige&&<div className="stk-vide" role="status" style={{marginTop:12,marginBottom:12,borderColor:"#E8720C",background:"#FFF8E1",color:"#8A4B00"}}><div><strong>⏸ La gestion de stock est en pause.</strong><br/>Aucune quantité ne change : ni entrée, sortie, inventaire ou douchette. Aucune alerte de stock n'est envoyée.</div></div>}
+    {etatGestion==="garnitures"&&<p className="stk-aide" role="status">En service. Alertes et « À renouveler » : garnitures mécaniques seulement.</p>}
+    {choixEtat&&<ChoixEtatStock etat={etatGestion} onFermer={()=>setChoixEtat(false)} onFait={v=>{setChoixEtat(false);afficherToast(v==="pause"?"⏸ Stock en pause":"▶ Stock en service");}}/>}
     {!fige&&<div className="stk-acts">
       <button type="button" className="stk-grand stk-grand--s" disabled={!articles.length} onClick={()=>setSession("sortie")}>📤 Sortie<small>scanner ce qu'on prend</small></button>
       <button type="button" className="stk-grand stk-grand--e" disabled={!articles.length} onClick={()=>setSession("entree")}>📥 Entrée<small>scanner ce qui arrive</small></button>
@@ -2262,7 +2357,7 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
     </div>}
     {admin&&articles.length>0&&<>
       {fams.length>1&&<div className="stk-mode stk-fams" style={{marginBottom:10}} role="group" aria-label="Famille">
-        {[["toutes","Tout ("+articles.length+")"]].concat(fams.map(([f,l])=>[f,LIB_FAMILLE[f]+" ("+l.length+")"])).map(([f,l])=><button type="button" key={f} className={famille===f?"on fam":""} aria-pressed={famille===f} onClick={()=>setFamille(f)}>{l}</button>)}
+        {[["toutes","Tout ("+nbRefs(articles)+")"]].concat(fams.map(([f,l])=>[f,LIB_FAMILLE[f]+" ("+nbRefs(l)+")"])).map(([f,l])=><button type="button" key={f} className={famille===f?"on fam":""} aria-pressed={famille===f} onClick={()=>setFamille(f)}>{l}</button>)}
       </div>}
       <div className="stk-barre-liste">
         <input className="stk-champ" value={recherche} onChange={e=>setRecherche(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!edition){const a=articles.find(x=>cle(x.reference)===cle(recherche))||(listeAffichee.length===1?listeAffichee[0]:null);if(a){setRecherche("");setFicheId(a.id);}}}} placeholder="🔍 Chercher une référence, des dimensions…" autoComplete="off"/>
@@ -2271,7 +2366,7 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
         {!fige&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>setFournPrix(true)}>💶 Fournisseurs et prix</button>}
         {!fige&&(recoAFaire.length>0||enCommande.length>0)&&<button type="button" className="stk-btn stk-btn--s" onClick={()=>{if(renoRef.current)renoRef.current.scrollIntoView({behavior:"smooth",block:"start"});}}>🔔 À renouveler ({recoAFaire.length}){enCommande.length>0?" · 📦 En commande ("+enCommande.length+")":""}</button>}
       </div>
-      <p className="stk-resume" style={{marginTop:12}}><span><b>{base.length}</b> références</span>{!fige&&<span><b>{nbRupture}</b> en rupture</span>}{q&&<span><b>{listeAffichee.length}</b> affichée{listeAffichee.length>1?"s":""}</span>}</p>
+      <p className="stk-resume" style={{marginTop:12}}><span><b>{nbRefs(base)}</b> références</span>{!fige&&<span><b>{nbRupture}</b> en rupture</span>}{q&&<span><b>{listeAffichee.length}</b> affichée{listeAffichee.length>1?"s":""}</span>}</p>
       {series.length>1&&<div className="stk-chips" style={{marginTop:0,marginBottom:4}}>
         <button type="button" className={"stk-chip"+(serie==="toutes"?" on":"")} onClick={()=>setSerie("toutes")}>Toutes</button>
         {series.map(x=><button type="button" key={x} className={"stk-chip"+(serie===x?" on":"")} onClick={()=>setSerie(x)}>{x}</button>)}
@@ -2317,7 +2412,7 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
       </div>
     </>}
 
-    {poste&&<PosteDouchette articles={articles} techs={techs} quiInit={modePoste?"":(liste.includes(iniMoi)?iniMoi:(qui||""))} setQui={setQui} modePoste={!!modePoste} onChange={apresMouvement} onFermer={()=>setPoste(false)}/>}
+    {poste&&!fige&&<PosteDouchette articles={articles} techs={techs} quiInit={modePoste?"":(liste.includes(iniMoi)?iniMoi:(qui||""))} setQui={setQui} modePoste={!!modePoste} onChange={apresMouvement} onFermer={()=>setPoste(false)}/>}
     {session&&<SessionScan mode={session} articles={articles} techs={techs} qui={qui} setQui={setQui} onFermer={()=>setSession(null)} onChange={apresMouvement} afficherToast={afficherToast}/>}
     {admin&&tel&&<LienTelephone onFermer={()=>setTel(false)}/>}
     {admin&&reglages&&<ReglagesDouchette onFermer={()=>setReglages(false)}/>}
@@ -2337,7 +2432,7 @@ export default function PageStock({techs,sessionTech,admin,modePoste}){
 // Le stock à renouveler y arrive tout seul (fournisseur 1 et prix de l'article) et « Commandé chez X » passe l'article « En commande » comme le bouton « 🛒 Commandé » de cette page.
 export {useStock};
 export const stockPourDossiers={
-  aRenouveler:articles=>articles.filter(a=>aRecommander(a)&&estPrincipal(a)),
+  aRenouveler:articles=>articles.filter(a=>aRecommander(a)&&estPrincipal(a)&&alerteStock(familleDe(a.reference))),
   quantite:a=>Math.max(1,qteARecommander(a)),
   libelle:a=>libelleGroupe(a," + "),
   async commandesEnCours(){const l=await lireCommandes();if(!l.ok)return null;const m=await lireEntreesDepuis(l.carte);return {carte:l.carte,mouvements:m||[]};},

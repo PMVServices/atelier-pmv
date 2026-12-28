@@ -37,7 +37,7 @@ export function useToutesDemandes() {
   return [rows, charger];
 }
 
-export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe, colonneDe, onPiece, onDemande, onSupprimerDemande, fournisseurs, pied}) {
+export default function VueMateriel({pieces, fiches, infos, demandes, estSuivie, urgenceDe, colonneDe, onPiece, onDemande, onSupprimerDemande, fournisseurs, pied}) {
   const [onglet, setOnglet] = useState(() => { try { const m = localStorage.getItem("pmv_materiel_vue"); return ONGLETS.some((o) => o[0] === m) ? m : "general"; } catch (e) { return "general"; } });
   const [rech, setRech] = useState("");
   const [ouverts, setOuverts] = useState(() => new Set());
@@ -50,7 +50,7 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
   const [erreur, setErreur] = useState(null);
   const choisirOnglet = (v) => { setOnglet(v); setChoix(null); setASupprimer(null); try { localStorage.setItem("pmv_materiel_vue", v); } catch (e) { /* mémorisation facultative */ } };
 
-  const lignes = assembler(pieces, demandes, fiches, infos);
+  const lignes = assembler(pieces, demandes, fiches, infos, estSuivie);
   const aTraiter = lignes.filter((l) => !l.decision && !l.masque);
   const masquees = lignes.filter((l) => l.masque);
   const traitees = lignes.filter((l) => l.decision);
@@ -59,7 +59,7 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
   const finies = traitees.filter((l) => !aRecevoirLigne(l));
   const stockAttendu = finies.filter((l) => attendueLigne(l) && !FICHES_CLOSES.includes(l.statutFiche));
   const fermees = lignes.filter((l) => l.origine === "piece" && !l.decision && FICHES_CLOSES.includes(l.statutFiche));
-  const nombre = {general: aTraiter.length, commander: aTraiter.filter((l) => l.sorte === "commander").length, recevoir: aRecevoir.length, stock: aTraiter.filter((l) => l.sorte === "stock").length, nonrenouv: aTraiter.filter((l) => l.sorte === "nonrenouv").length, traite: stockAttendu.length};
+  const nombre = {general: aTraiter.filter((l) => !l.info).length,commander: aTraiter.filter((l) => l.sorte === "commander").length, recevoir: aRecevoir.length, stock: aTraiter.filter((l) => l.sorte === "stock").length, nonrenouv: aTraiter.filter((l) => l.sorte === "nonrenouv").length, traite: stockAttendu.length};
 
   const recente = (l) => attendueLigne(l) || Date.now() - new Date(l.quand).getTime() < ANCIEN;
   const q = sans(rech).trim();
@@ -107,10 +107,11 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
         <div style={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginLeft: "auto"}}>
           {attendueLigne(l) && bouton("✓ Reçu", BTN, () => agir([ecrire(l, "recu")]))}
           {l.decision === "recu" && bouton("↩ Pas reçue", BTN_O, () => agir([ecrire(l, "pasRecue")]))}
-          <label style={{display: "flex", alignItems: "center", gap: 6, minHeight: 40, fontSize: 13, fontWeight: 600, cursor: "pointer"}}>
-            <input type="checkbox" checked={traitee || ouvert} disabled={occupe} onChange={() => { if (traitee) agir([ecrire(l, "annuler")]); else setChoix(ouvert ? null : l.cle); }} aria-label={"Traité : " + l.titre + " " + l.detail} style={{width: 22, height: 22, margin: 0}}/>
-            Traité
-          </label>
+          {l.info ? <span style={{fontSize: 12, color: "#6B7280", minHeight: 40, display: "flex", alignItems: "center"}} title="Le stock dit quoi recommander : rien à cocher">ℹ️ Pour info</span>
+            : <label style={{display: "flex", alignItems: "center", gap: 6, minHeight: 40, fontSize: 13, fontWeight: 600, cursor: "pointer"}}>
+              <input type="checkbox" checked={traitee || ouvert} disabled={occupe} onChange={() => { if (traitee) agir([ecrire(l, "annuler")]); else setChoix(ouvert ? null : l.cle); }} aria-label={"Traité : " + l.titre + " " + l.detail} style={{width: 22, height: 22, margin: 0}}/>
+              Traité
+            </label>}
           {l.origine === "demande" && !traitee && <button type="button" disabled={occupe} onClick={() => setASupprimer(aSupprimer === l.cle ? null : l.cle)} aria-label={"Supprimer la demande " + l.titre} style={{...BTN_O, color: "#6B7280", padding: "8px 11px"}}>✕</button>}
         </div>
       </div>
@@ -179,6 +180,7 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
     {onglet === "fournisseurs" ? fournisseurs : <>
       <input type="search" value={rech} onChange={(e) => setRech(e.target.value)} placeholder="🔍 DE, client, référence, technicien…" aria-label="Chercher dans le matériel" style={{width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 8, border: "1.5px solid #D1D5DB", fontSize: 15, marginBottom: 12, fontFamily: "inherit"}}/>
       {onglet === "recevoir" && aRecevoir.length > 0 && <p style={{fontSize: 12, color: "#6B7280", margin: "0 0 10px"}}>Les pièces commandées pour les travaux (pas le stock). Touchez « Reçu » quand elles arrivent : quand tout est là, la fiche passe de « En commande » à « À remonter ». Décocher « Traité » annule la commande.</p>}
+      {onglet === "stock" && montrees.some((l) => l.info) && <p style={{fontSize: 12, color: "#6B7280", margin: "0 0 10px"}}>ℹ️ Les garnitures suivies par le stock sont là pour information : rien à cocher, c'est le stock (la douchette) qui dit quoi recommander.</p>}
       {onglet === "traite" && stockAttendu.length > 0 && <p style={{fontSize: 12, color: "#6B7280", margin: "0 0 10px"}}>📦 Renouvellements de stock commandés : touchez « Reçu » à l'arrivée. Ils ne déplacent aucune fiche.</p>}
 
       {avecInfoMasquees && <div style={{...CARTE, padding: "8px 14px", marginBottom: 12, fontSize: 13, color: "#4B5563"}}>

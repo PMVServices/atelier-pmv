@@ -1,7 +1,8 @@
 import {SUPA_URL, H, db} from "./supabase";
-import {reunirStocks, qteEff, miniEff, maxiEff, estPrincipal, libelleGroupe} from "./stockGroupes";
+import {reunirStocks, qteEff, miniEff, maxiEff, estPrincipal, libelleGroupe, familleDeRef} from "./stockGroupes";
+import {lireEtatStock, lireFamilles} from "./stockLien";
 import {lireStore, lignesAAlerter, ligneAlerte} from "./dossiersCommandes";
-import {STOCK_FIGE} from "./stockFige";
+import {stockEnPause, alerteStock} from "./stockFige";
 import {lireInfos, piecesACommander} from "./materiel";
 
 // Résumé quotidien par mail (EmailJS) : une seule alerte par jour qui regroupe le matériel en attente et les stocks
@@ -48,11 +49,14 @@ export async function composerResume(){
     try{const r=await fetch(SUPA_URL+"/rest/v1/"+chemin,{headers:H});const d=await r.json();if(Array.isArray(d)){lectures++;return d;}}catch(e){/* hors ligne */}
     return [];
   };
-  const [dem,pieces,artsBruts,dossBruts]=await Promise.all([
+  await lireEtatStock(); // en pause ou en service, au moment de composer le mail
+  const enPause=stockEnPause();
+  const [dem,pieces,artsBruts,dossBruts,familles]=await Promise.all([
     lire("demandes_materiel?statut=eq.a_commander&order=created_at.asc&limit=500"),
     lire("suivi_pieces?or=(statut.eq.A_recommander,statut.is.null)&order=created_at.asc&limit=500"),
-    STOCK_FIGE?Promise.resolve([]):lire("stock_articles?select=reference,dimensions,quantite,stock_mini,stock_maxi&order=reference&limit=2000"),
+    enPause?Promise.resolve([]):lire("stock_articles?select=reference,dimensions,quantite,stock_mini,stock_maxi&order=reference&limit=2000"),
     lire("parametres_app?select=valeur&cle=eq.commandes_dossiers"),
+    enPause?Promise.resolve({}):lireFamilles(),
   ]);
   if(!lectures)return null;
   const piecesACmd=await filtrerPieces(pieces,lire);
@@ -62,23 +66,23 @@ export async function composerResume(){
   const arts=reunirStocks(artsBruts);
   const aCommander=dem.filter(l=>l.type==="commander");
   const aRenouveler=dem.filter(l=>l.type!=="commander");
-  const bas=arts.filter(a=>{const q=qteEff(a),mi=miniEff(a),ma=maxiEff(a);return estPrincipal(a)&&mi!=null&&q<=mi&&(ma==null||q<ma);})
+  const bas=arts.filter(a=>{const q=qteEff(a),mi=miniEff(a),ma=maxiEff(a);return estPrincipal(a)&&alerteStock(familleDeRef(a.reference,familles))&&mi!=null&&q<=mi&&(ma==null||q<ma);})
     .sort((a,b)=>(qteEff(a)>0)-(qteEff(b)>0));
   // le mail ne porte jamais de N° de devis (DE) ni de nom de client, seulement le matériel (demande du 23/12/2026) : ne pas ajouter l.chantier, p.de ni p.client
   const ligneDemande=l=>"• "+(l.categorie?l.categorie+" : ":"")+l.designation+" × "+l.quantite+" — "+[l.demandeur,origine(l)].filter(Boolean).join(", ")+" ("+ilYa(l.created_at)+")";
   const lignePiece=p=>"• "+p.designation+(p.reference?" ("+p.reference+")":"")+" — fiche atelier";
   const ligneStock=a=>{
     const q=qteEff(a),mi=miniEff(a),ma=maxiEff(a),cible=ma!=null?ma:mi;
-    return "• "+libelleGroupe(a," + ")+(a.dimensions?" ("+a.dimensions+")":"")+" : reste "+q+(a.groupe?" au total des deux":"")+" (minimum "+mi+(ma!=null?", maximum "+ma:"")+") — à commander : "+Math.max(0,cible-q)+(q<=0?"  ⚠ RUPTURE":"");
+    return "• "+libelleGroupe(a," + ")+(a.dimensions?" ("+a.dimensions+")":"")+" : reste "+q+(a.deuxStocks?" (boîte + étagère)":a.groupe?" au total des deux":"")+" (minimum "+mi+(ma!=null?", maximum "+ma:"")+") — à commander : "+Math.max(0,cible-q)+(q<=0?"  ⚠ RUPTURE":"");
   };
   const bloc=(titre,lignes)=>lignes.length?titre+" ("+lignes.length+")\n"+lignes.slice(0,MAX_LIGNES).join("\n")+(lignes.length>MAX_LIGNES?"\n… et "+(lignes.length-MAX_LIGNES)+" autres (voir l'appli)":"")+"\n\n":"";
   const commander=aCommander.map(ligneDemande).concat(piecesACmd.map(lignePiece));
   const renouveler=aRenouveler.map(ligneDemande);
   const vide=!commander.length&&!renouveler.length&&!bas.length&&!alertesCmd.length;
   const message="Résumé du "+new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})+"\n\n"
-    +(vide?"Rien à signaler : aucun matériel en attente"+(STOCK_FIGE?"":" et aucun stock sous son minimum")+".\n\n"
+    +(vide?"Rien à signaler : aucun matériel en attente"+(enPause?"":" et aucun stock sous son minimum")+".\n\n"
           :bloc("COMMANDES À PASSER (date limite)",alertesCmd.map(l=>ligneAlerte(l,maintenant)))+bloc("À COMMANDER",commander)+bloc("À RENOUVELER",renouveler)+bloc("STOCK SOUS LE MINIMUM",bas.map(ligneStock)))
-    +"À traiter dans l'appli : "+window.location.origin+(STOCK_FIGE?" (onglet Matériel)":" (onglets Matériel et Stock)");
+    +"À traiter dans l'appli : "+window.location.origin+(enPause?" (onglet Matériel)":" (onglets Matériel et Stock)");
   const parties=[alertesCmd.length&&alertesCmd.length+" commande"+(alertesCmd.length>1?"s":"")+" à passer",commander.length&&commander.length+" à commander",renouveler.length&&renouveler.length+" à renouveler",bas.length&&bas.length+" stock bas"].filter(Boolean);
   return {vide,message,sujet:"Résumé du jour — "+(parties.length?parties.join(", "):"rien à signaler")};
 }

@@ -1,13 +1,13 @@
 // Suivi des pièces demandées sur les fiches atelier (demande du 24/12/2026) : à commander → en commande → reçue.
 // Statuts de la table suivi_pieces : A_recommander (ou vide), Commande (en commande), Deja_commande (déjà commandée, attendue),
-// Recu, Pris_stock (décomptée du stock), Ignore (« ne pas demander », gardé pour ne pas reposer la question). Aucune colonne nouvelle.
+// Recu, Pris_stock (prise du stock), Ignore (« ne pas demander », gardé pour ne pas reposer la question). Aucune colonne nouvelle.
 // Onglet Matériel (demande du 28/12/2026) : « traitée » = le bureau s'en est occupé. Non_commande (à commander → pas commandée),
 // Stock_traite (prise du stock → renouvelée), Stock_non_renouvele (prise du stock → pas à renouveler, décidé au bureau),
 // Non_renouvele (« Pris, ne pas renouveler » choisi sur la fiche, pas encore vu) puis Non_renouvele_vu (vu par le bureau).
-// Le stock n'est touché que par « Pris du stock » : commander ou recevoir une pièce ne le change jamais.
+// La fiche ne change jamais le stock (demande du 28/12/2026) : « Pris du stock » est une information, c'est la douchette qui compte.
 import {db, SUPA_URL, H} from "./supabase";
-import {lireStock, trouverArticle, appliquerPrelevements} from "./stockLien";
-import {STOCK_FIGE} from "./stockFige";
+import {trouverArticle} from "./stockLien";
+import {qteEff} from "./stockGroupes";
 
 export const aCommander = (p) => !p.statut || p.statut === "A_recommander";
 export const attendue = (p) => p.statut === "Commande" || p.statut === "Deja_commande";
@@ -48,7 +48,8 @@ export function choixProposes(pieces, articles) {
   const rayon = new Map(), choix = {};
   (pieces || []).forEach((p) => {
     const a = articles ? trouverArticle(articles, p.reference) : null;
-    const q = a ? (rayon.has(a.id) ? rayon.get(a.id) : a.quantite || 0) : 0;
+    // garniture à deux stocks : la boîte compte autant que l'étagère
+    const q = a ? (rayon.has(a.id) ? rayon.get(a.id) : a.deuxStocks ? qteEff(a) : a.quantite || 0) : 0;
     if (q >= 1) { rayon.set(a.id, q - 1); choix[p.cle] = "stock"; } else choix[p.cle] = "commander";
   });
   return choix;
@@ -108,9 +109,9 @@ export async function appliquerSuite(ficheId, evenement) {
   return suite;
 }
 
-// Enregistre des choix faits sur une fiche : ajouts, changements et retraits de pièces, puis le stock des pièces « prises du stock ».
-// Renvoie les pièces de la fiche, celles qui viennent de passer « à commander », la nouvelle colonne du planning, les cases cochées et un éventuel avertissement.
-export async function enregistrerPieces({ficheId, de, client, qui, ajouts = [], majs = [], retraits = []}) {
+// Enregistre des choix faits sur une fiche : ajouts, changements et retraits de pièces (le stock n'est pas touché).
+// Renvoie les pièces de la fiche, celles qui viennent de passer « à commander », la nouvelle colonne du planning et les cases cochées.
+export async function enregistrerPieces({ficheId, de, client, ajouts = [], majs = [], retraits = []}) {
   const maintenant = new Date().toISOString(), demandees = [];
   if (retraits.length) await appel("DELETE", "suivi_pieces?id=in.(" + retraits.join(",") + ")");
   for (const m of majs) {
@@ -123,22 +124,11 @@ export async function enregistrerPieces({ficheId, de, client, qui, ajouts = [], 
     rows.filter((r) => r.statut === "A_recommander").forEach((r) => demandees.push({designation: r.designation, reference: r.reference}));
   }
   const pieces = await lirePieces(ficheId);
-  let avertissement = null;
-  const prises = pieces.some(prisDuStock);
-  if (STOCK_FIGE) { /* stock en pause : « Pris du stock » est un simple choix, rien n'est décompté */ }
-  else if (!de) { if (prises) avertissement = "Pièces enregistrées. Renseignez le N° DE de la fiche pour décompter le stock."; }
-  else {
-    const stock = await lireStock();
-    if (stock.ok) {
-      try { await appliquerPrelevements({de, qui, pieces: pieces.map((p) => ({designation: p.designation, reference: p.reference, etat: prisDuStock(p) ? "stock" : "autre"})), articles: stock.articles}); }
-      catch (e) { avertissement = "Pièces enregistrées, mais le stock n'a pas pu être mis à jour (connexion ?)."; }
-    } else if (prises) avertissement = "Pièces enregistrées. Le stock n'est pas disponible pour l'instant : rien n'a été décompté.";
-  }
   let statut = null, valeurs = {};
   const suivre = async (evenement) => { const s = await appliquerSuite(ficheId, evenement); statut = s.statut || statut; valeurs = {...valeurs, ...s.valeurs}; };
   try {
     if ([...ajouts, ...majs].some((x) => x.statut === "Deja_commande")) await suivre("commande");
     if (pieces.some((p) => p.statut === "Recu")) await suivre("reception");
   } catch (e) { /* les pièces sont enregistrées ; la colonne du planning se règle à la main */ }
-  return {pieces, demandees, statut, valeurs, avertissement};
+  return {pieces, demandees, statut, valeurs};
 }

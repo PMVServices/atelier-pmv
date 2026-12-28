@@ -2,7 +2,8 @@ import React, {useState, useEffect, useContext, useMemo, useCallback} from "reac
 import {SUPA_URL, H} from "./supabase";
 import {PersonneCtx} from "./Acces";
 import {useStock, stockPourDossiers} from "./Stock";
-import {STOCK_FIGE} from "./stockFige";
+import {stockEnPause} from "./stockFige";
+import {useEtatStock} from "./stockLien";
 import {cleNom, lireDossiers, modifierDossiers, nouvelId, etatAvant, phraseAvant, joursAvant} from "./dossiersCommandes";
 import {lireFournisseurs, modifierFournisseurs, trouverFiche, etatFranco, cleFiche, propreFiche} from "./fournisseursFiches";
 
@@ -63,7 +64,7 @@ function assembler({ store, demandes, pieces, articles, cmdStock, sansDevis }) {
       chantier: r.c !== undefined ? txt(r.c) : txt(p.de), avant: r.avant || "", prixU: prixDe(a), note: txt(r.note), cree: p.created_at, par: "", sansDevis: !!(sansDevis && sansDevis.has(p.fiche_id)) });
   });
   // stock en pause : ses articles « à renouveler » n'arrivent plus dans les dossiers
-  stockPourDossiers.aRenouveler(STOCK_FIGE ? [] : articles || []).filter((a) => !stockPourDossiers.enCommande(a, cmdStock)).forEach((a) => {
+  stockPourDossiers.aRenouveler(stockEnPause() ? [] : articles || []).filter((a) => !stockPourDossiers.enCommande(a, cmdStock)).forEach((a) => {
     const cle = "stock:" + a.id, r = reg[cle] || {};
     out.push({ cle, origine: "stock", id: a.id, a, fournisseur: txt(r.f) || txt(a.fournisseur1), designation: stockPourDossiers.libelle(a) + (a.dimensions ? " (" + a.dimensions + ")" : ""),
       quantite: stockPourDossiers.quantite(a), chantier: "", avant: "", prixU: prixDe(a), note: txt(r.note), cree: null, par: "" });
@@ -75,6 +76,7 @@ export default function VueDossiers({ demandes, pieces, sansDevis, onPieceStatut
   const ctx = useContext(PersonneCtx);
   const par = ctx && ctx.moi ? String(ctx.moi.initiales || ctx.moi.prenom || "") : "";
   const stock = useStock();
+  const etatStock = useEtatStock(); // en pause ou en service, et quelles alertes sont demandées
   const [store, setStore] = useState(null);
   const [erreur, setErreur] = useState("");
   const [cmdStock, setCmdStock] = useState(null);
@@ -97,7 +99,7 @@ export default function VueDossiers({ demandes, pieces, sansDevis, onPieceStatut
   useEffect(() => { chargerCmdStock(); }, [chargerCmdStock]);
 
   const maintenant = new Date();
-  const toutes = useMemo(() => (store ? assembler({ store, demandes, pieces, articles: stock.articles, cmdStock, sansDevis }) : []), [store, demandes, pieces, stock.articles, cmdStock, sansDevis]);
+  const toutes = useMemo(() => (store ? assembler({ store, demandes, pieces, articles: stock.articles, cmdStock, sansDevis }) : []), [store, demandes, pieces, stock.articles, cmdStock, sansDevis, etatStock]);
   // une seule écriture par nom de fournisseur (celle du stock en priorité)
   const canon = useMemo(() => {
     const c = {};
@@ -306,7 +308,7 @@ export default function VueDossiers({ demandes, pieces, sansDevis, onPieceStatut
   if (!store) return <div style={{ textAlign: "center", padding: 30, color: "#9CA3AF" }}>Chargement…</div>;
   const chip = (id, lib, n) => <button type="button" key={id} aria-pressed={filtre === id} onClick={() => setFiltre(id)} style={{ ...BTN_O, background: filtre === id ? BLEU : "#fff", color: filtre === id ? "#fff" : BLEU, padding: "5px 12px", fontSize: 12 }}>{lib}{n != null ? " (" + n + ")" : ""}</button>;
   return (<div>
-    <p style={{ fontSize: 13, color: "#6B7280", margin: "0 0 10px" }}>Un dossier par fournisseur pour regrouper ce qu'il y a à commander. Ajoutez vos lignes (même sans rapport avec l'appli) ; {STOCK_FIGE ? "" : "le stock à renouveler, "}les demandes des techniciens et les pièces des fiches arrivent tout seuls. Fixez un « à commander avant le » : l'alerte apparaît ici, sur le tableau de bord et dans le mail du matin.</p>
+    <p style={{ fontSize: 13, color: "#6B7280", margin: "0 0 10px" }}>Un dossier par fournisseur pour regrouper ce qu'il y a à commander. Ajoutez vos lignes (même sans rapport avec l'appli) ; {stockEnPause() ? "" : "le stock à renouveler, "}les demandes des techniciens et les pièces des fiches arrivent tout seuls. Fixez un « à commander avant le » : l'alerte apparaît ici, sur le tableau de bord et dans le mail du matin.</p>
     <div style={{ ...CARTE, padding: "12px 14px", marginBottom: 12, overflow: "visible" }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <input type="search" value={rech} onChange={(e) => setRech(e.target.value)} placeholder="🔍 Chercher un article, un fournisseur, un N° de chantier…" aria-label="Chercher" style={{ ...INP, flex: "1 1 260px", width: "auto" }}/>

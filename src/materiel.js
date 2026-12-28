@@ -33,7 +33,7 @@ export function position(designation) {
 export function referenceIncomplete(fam, reference) {
   const r = txt(reference);
   if (fam === "Joints à lèvres") return !r || /(^|[x\s])(0|\?)(?=x|\s|$)/i.test(r);
-  if (fam === "Garnitures mécaniques") return !r || /(^|\s)[0-4]$/.test(r);
+  if (fam === "Garnitures mécaniques") return !/\d/.test(r) || /(^|\s)[0-4]$/.test(r);
   if (fam === "Roulements") return !r;
   return false;
 }
@@ -117,7 +117,9 @@ export function raisonMasquee(ligne, fiche, valeurs) {
 }
 
 // Toutes les lignes, pièces des fiches et demandes. infos : {ficheId: {champ: valeur}} ou null tant qu'elles ne sont pas lues.
-export function assembler(pieces, demandes, fiches, infos) {
+// estSuivie(référence) : garniture que le stock surveille. Sa ligne « Pris du stock » est alors pour information (info : true) : rien à
+// cocher, le stock dit quoi recommander, et elle disparaît quand la fiche est terminée ou abandonnée.
+export function assembler(pieces, demandes, fiches, infos, estSuivie) {
   const parId = new Map((fiches || []).map((f) => [f.id, f]));
   const lignes = [];
   (pieces || []).forEach((p) => {
@@ -131,7 +133,9 @@ export function assembler(pieces, demandes, fiches, infos) {
       sorte: etat[0], decision: etat[1], quand: p.updated_at || p.created_at || "", technicien: technicienDe(p.designation, valeurs),
       incomplete: referenceIncomplete(fam, p.reference), commentaire: "",
     };
-    lignes.push({...l, masque: raisonMasquee(l, fiche, valeurs)});
+    const info = l.sorte === "stock" && !l.decision && !!estSuivie && estSuivie(p.reference);
+    if (info && FICHES_CLOSES.includes(l.statutFiche)) return;
+    lignes.push({...l, info, masque: raisonMasquee(l, fiche, valeurs)});
   });
   (demandes || []).forEach((d) => {
     const [sorte, decision] = etatDemande(d), id = String(d.demande_id || "");

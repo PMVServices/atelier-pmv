@@ -1,19 +1,60 @@
-// Lien entre les fiches atelier et le stock : retrouver la référence d'une pièce dans le stock, décompter 1 pièce « prise du stock »,
-// la remettre si le choix change, et savoir si le stock passe sous le mini.
-// Chaque décompte est un mouvement de stock « sortie » (ou « annulation » pour la remise) du N° DE de la fiche, avec un commentaire repère
-// « Fiche atelier DE0000 : <pièce> » : enregistrer plusieurs fois la fiche ne décompte donc jamais deux fois.
+// Lien entre le reste de l'appli et le stock : lire les articles, retrouver la référence d'une pièce, savoir si le stock passe sous
+// le voulu, et lire ou changer l'état « en pause / en service ». Les fiches ne changent plus le stock (demande du 28/12/2026) :
+// seuls les scans et la page Stock le font.
+import {useState, useEffect} from "react";
 import {SUPA_URL, H} from "./supabase";
-import {reunirStocks, qteEff, miniEff, maxiEff, groupeStock} from "./stockGroupes";
-import {STOCK_FIGE} from "./stockFige";
+import {reunirStocks, qteEff, miniEff, maxiEff, groupeStock, familleDeRef} from "./stockGroupes";
+import {etatStock, retenirEtatStock, suivreEtatStock} from "./stockFige";
 
 const cle=s=>String(s==null?"":s).normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/×/g,"X").replace(/\s+/g," ").trim().toUpperCase();
+const CLE_ETAT="stock_etat";
 
-// Articles du stock (références réunies comme dans la page Stock). {ok:false} si la table n'existe pas ou hors ligne.
+const lireParam=async nom=>{
+  const r=await fetch(SUPA_URL+"/rest/v1/parametres_app?select=valeur&cle=eq."+nom,{headers:H});
+  const d=await r.json();
+  if(!r.ok||!Array.isArray(d))throw new Error("lecture du réglage "+nom);
+  return d[0]?d[0].valeur:null;
+};
+// {référence: famille} des articles qui ne sont ni des roulements ni des garnitures « par défaut » ; {} si la lecture échoue
+export async function lireFamilles(){
+  try{const v=await lireParam("stock_familles");return v?JSON.parse(v)||{}:{};}catch(e){return {};}
+}
+// état en pause / en service noté dans la base ; hors ligne, la dernière valeur connue est gardée
+export async function lireEtatStock(){
+  try{retenirEtatStock(await lireParam(CLE_ETAT));}catch(e){/* valeur connue conservée */}
+  return etatStock();
+}
+export async function ecrireEtatStock(valeur){
+  try{
+    const r=await fetch(SUPA_URL+"/rest/v1/parametres_app?on_conflict=cle",{method:"POST",headers:{...H,"Prefer":"resolution=merge-duplicates,return=minimal"},body:JSON.stringify([{cle:CLE_ETAT,valeur}])});
+    if(!r.ok)return false;
+    retenirEtatStock(valeur);
+    return true;
+  }catch(e){return false;}
+}
+// état à jour pour un écran : relu à l'ouverture, au retour sur la fenêtre et chaque minute (un autre appareil a pu le changer)
+export function useEtatStock(){
+  const [etat,setEtat]=useState(etatStock);
+  useEffect(()=>{
+    const arreter=suivreEtatStock(setEtat);
+    setEtat(etatStock());
+    lireEtatStock();
+    const t=setInterval(lireEtatStock,60000);
+    window.addEventListener("focus",lireEtatStock);
+    return()=>{arreter();clearInterval(t);window.removeEventListener("focus",lireEtatStock);};
+  },[]);
+  return etat;
+}
+
+// Articles du stock (références réunies comme dans la page Stock), chacun avec sa famille. {ok:false} si la table n'existe pas ou hors ligne.
 export async function lireStock(){
   try{
     const r=await fetch(SUPA_URL+"/rest/v1/stock_articles?select=id,reference,dimensions,emplacement,quantite,stock_mini,stock_maxi&order=reference&limit=5000",{headers:H});
     const rows=await r.json();
-    if(Array.isArray(rows))return {ok:true,articles:reunirStocks(rows)};
+    if(Array.isArray(rows)){
+      const familles=await lireFamilles();
+      return {ok:true,articles:reunirStocks(rows).map(a=>({...a,famille:familleDeRef(a.reference,familles)}))};
+    }
     return {ok:false,absent:!!(rows&&rows.code==="PGRST205")};
   }catch(e){return {ok:false};}
 }
@@ -33,54 +74,12 @@ export function trouverArticle(articles,reference){
   return null;
 }
 
-// Même règle que « à recommander » de la page Stock : quantité ≤ mini et < maxi (quantités réunies pour les roulements interchangeables).
+// Même règle que « à recommander » de la page Stock : quantité ≤ mini et < maxi (quantités réunies pour les roulements interchangeables et pour boîte + étagère).
 export function sousMini(a,quantite){
   const q=quantite!==undefined?quantite:qteEff(a),mi=miniEff(a),ma=maxiEff(a);
   return mi!=null&&q<=mi&&(ma==null||q<ma);
 }
 
-export const marquePrelevement=(de,designation)=>"Fiche atelier "+de+" : "+designation;
-
-// Somme des mouvements de cette fiche, par repère et article : {"Fiche atelier DE1 : Roulement…|<id article>": -1}
-async function lireMouvements(de){
-  const r=await fetch(SUPA_URL+"/rest/v1/stock_mouvements?select=article_id,delta,commentaire&chantier=eq."+encodeURIComponent(de)+"&commentaire=like."+encodeURIComponent("Fiche atelier "+de+" : *")+"&limit=1000",{headers:H});
-  const rows=await r.json();
-  if(!r.ok||!Array.isArray(rows))throw new Error("lecture des mouvements de stock");
-  const net={};
-  rows.forEach(m=>{const k=m.commentaire+"|"+m.article_id;net[k]=(net[k]||0)+(m.delta||0);});
-  return net;
-}
-export async function lirePrelevements(de){
-  if(!de)return null;
-  try{return await lireMouvements(de);}catch(e){return null;}
-}
-
-// Met le stock d'accord avec les pièces de la fiche : retire 1 pièce pour chaque « prise du stock » pas encore décomptée,
-// et remet au stock celles qui avaient été décomptées et ne le sont plus (autre choix, pièce retirée, pièce ignorée).
-// pieces : [{designation, reference, etat}] ; lève une erreur si la lecture ou l'enregistrement échoue (rien n'est alors à moitié fait côté fiche).
-export async function appliquerPrelevements({de,qui,pieces,articles}){
-  if(STOCK_FIGE)return {nb:0}; // stock en pause : aucun mouvement, ni retrait ni remise
-  const net=await lireMouvements(de);
-  const voulus={};
-  (pieces||[]).filter(p=>p.etat==="stock").forEach(p=>{
-    const a=trouverArticle(articles,p.reference);
-    if(a)voulus[marquePrelevement(de,p.designation)+"|"+a.id]=a;
-  });
-  const corps=[];
-  Object.keys(voulus).forEach(k=>{
-    if((net[k]||0)>-1){
-      const i=k.lastIndexOf("|");
-      corps.push({article_id:voulus[k].id,type:"sortie",delta:-1,chantier:de,utilisateur:qui||null,commentaire:k.slice(0,i)});
-    }
-  });
-  Object.keys(net).forEach(k=>{
-    if(net[k]<0&&!voulus[k]){
-      const i=k.lastIndexOf("|");
-      corps.push({article_id:k.slice(i+1),type:"annulation",delta:-net[k],chantier:de,utilisateur:qui||null,commentaire:k.slice(0,i)});
-    }
-  });
-  if(!corps.length)return {nb:0};
-  const r=await fetch(SUPA_URL+"/rest/v1/stock_mouvements",{method:"POST",headers:{...H,"Prefer":"return=minimal"},body:JSON.stringify(corps)});
-  if(!r.ok)throw new Error("enregistrement des mouvements de stock");
-  return {nb:corps.length};
-}
+// Garniture que le stock surveille vraiment (quantité voulue réglée) : « Pris du stock » n'est alors qu'une information dans Matériel,
+// puisque c'est le stock qui dit quoi recommander.
+export const suivieParStock=a=>!!a&&a.famille==="Garniture"&&miniEff(a)>0;

@@ -40,14 +40,14 @@ import PageStockRail, {synchroniserIsolateursRail, supprimerMouvementsRailFiche,
 import {appliquerConfig, chargerConfig, surChangementConfig, appliquerStatuts} from "./configFiches";
 import PageMaintenance from "./Maintenance";
 import {creerVerrou, BATTEMENT_MS, useVerrous, verrouDeAutrui, idAppareil} from "./verrouFiche";
-import {lireStock, trouverArticle, sousMini, marquePrelevement, lirePrelevements} from "./stockLien";
-import {comparerPieces, choixProposes, enregistrerPieces, lirePieces, etatDeStatut, statutDeEtat, aCommander, attendue, figee, peutPasserEnCommande, appliquerSuite, CHAMPS_ECRITS_PAR_SUIVI, prisDuStock, FICHES_CLOSES} from "./suiviPieces";
-import {STOCK_FIGE} from "./stockFige";
+import {lireStock, trouverArticle, sousMini, useEtatStock, suivieParStock} from "./stockLien";
+import {comparerPieces, choixProposes, enregistrerPieces, lirePieces, etatDeStatut, statutDeEtat, aCommander, attendue, figee, peutPasserEnCommande, appliquerSuite, CHAMPS_ECRITS_PAR_SUIVI, prisDuStock, FICHES_CLOSES, avecCles} from "./suiviPieces";
+import {stockEnPause, alerteStock} from "./stockFige";
 import {useArchivage, SectionArchivage, CarteArchivage, BandeauArchive} from "./Archivage";
 import {estArchivee, nomArchive} from "./archivePhotos";
 import {PiecesDesFiches} from "./Reception";
 import VueMateriel, {useToutesDemandes} from "./VueMateriel";
-import {useInfosFiches, piecesACommander} from "./materiel";
+import {useInfosFiches, piecesACommander, famille, referenceIncomplete} from "./materiel";
 import {controleVibration} from "./vibrations";
 import {messageSeuil} from "./seuils";
 import ProgrammerAgenda, {SynchroAgenda} from "./ProgrammerAgenda";
@@ -1542,7 +1542,7 @@ function SectionCommandesLiees({de,onOuvrirCommandes}){
   </div>);
 }
 
-// Chaque pièce de la fiche : prise du stock (décomptée), à commander (demande envoyée à l'administrateur), déjà commandée (attendue)
+// Chaque pièce de la fiche : prise du stock (pour information, la douchette compte), à commander (demande envoyée à l'administrateur), déjà commandée (attendue)
 // ou ignorée. Les choix s'enregistrent tout de suite, et la liste est à confirmer à la validation d'une étape (demande du 24/12/2026).
 const ETATS_PIECE=[
   {id:"stock",lib:"Pris du stock",couleur:"#22863A",fond:"#F0FFF4"},
@@ -1555,21 +1555,21 @@ const jourMois=iso=>{const d=new Date(iso);return isNaN(d.getTime())?"":d.toLoca
 
 // qui demande : la personne de la session de la fiche, sinon la personne connectée
 const auteurPieces=(qui,moi)=>(qui&&qui!=="—"?qui:null)||(moi?(moi.initiales||nomCourt(moi)):null);
-// Ce que devient le stock pour une pièce « prise du stock », affiché sous la pièce
-function InfoStockPiece({p,de,stock,preleve}){
-  if(!stock)return <div style={{fontSize:11,color:"#9CA3AF",marginTop:6}}>Lecture du stock…</div>;
-  if(!stock.ok)return <div style={{fontSize:11,color:"#6B7280",marginTop:6}}>Le stock n'est pas disponible pour l'instant : simple information, rien n'est décompté.</div>;
-  const a=trouverArticle(stock.articles,p.reference);
-  if(!a)return <div style={{fontSize:11,color:"#6B7280",marginTop:6}}>Cette pièce n'est pas dans le stock suivi : simple information, rien n'est décompté.</div>;
-  if(STOCK_FIGE)return <div style={{fontSize:11,color:"#6B7280",marginTop:6}}>Stock {a.reference} : {qteEff(a)} noté en rayon. Le stock est en pause : rien n'est décompté.</div>;
-  const deja=!!preleve&&(preleve[marquePrelevement(de,p.designation)+"|"+a.id]||0)<0;
-  const q=qteEff(a),mi=miniEff(a),ma=maxiEff(a);
-  const reste=deja?q:q-1;
-  const bas=sousMini(a,reste);
+// Sous une pièce « prise du stock » : ce qu'il y a en rayon et, si le stock est en service, le rappel de la scanner
+// (la fiche ne change plus le stock, seule la douchette le fait : demande du 28/12/2026). avantChoix : seulement ce qu'il y a en rayon.
+const rayonDe=a=>"Stock "+libelleGroupe(a," + ")+" : "+(a.deuxStocks?"boîte "+a.qteBoite+" · étagère "+a.qteEtagere:qteEff(a)+" en rayon")+".";
+function InfoStockPiece({p,stock,avantChoix}){
+  const note={fontSize:11,color:"#6B7280",marginTop:6};
+  const a=stock&&stock.ok?trouverArticle(stock.articles,p.reference):null;
+  if(avantChoix)return a?<div style={note}>{rayonDe(a)}</div>:null;
+  if(!stock)return <div style={{...note,color:"#9CA3AF"}}>Lecture du stock…</div>;
+  if(!stock.ok)return <div style={note}>Le stock n'est pas disponible pour l'instant : simple information.</div>;
+  if(!a)return <div style={note}>Cette pièce n'est pas dans le stock suivi : simple information.</div>;
+  const rayon=rayonDe(a);
+  if(stockEnPause())return <div style={note}>{rayon} Le stock est en pause.</div>;
   return(<div style={{marginTop:6,fontSize:12}}>
-    <div style={{color:"#22863A"}}>{deja?"✓ Décompté du stock ("+a.reference+") : il en reste "+q:"Stock "+a.reference+" : "+q+" en rayon, 1 sera décompté (il en restera "+reste+")"}{a.groupe?" — les 2 références réunies":""}</div>
-    {reste<0&&<div style={{marginTop:4,color:"#B42318",fontWeight:600}}>Stock insuffisant : le stock devient négatif, à vérifier lors d'un inventaire.</div>}
-    {bas&&<div style={{marginTop:4,background:"#FFF8E1",border:"1px solid #E8720C",borderRadius:6,padding:"5px 8px",color:"#8A4B00",fontWeight:600}}>⚠ Stock au minimum : il en reste {reste} (mini {mi}{ma!=null?", maxi "+ma:""}). Il apparaît dans « Stock au minimum » du tableau de bord et dans le mail du matin.</div>}
+    <div style={{background:"#FFF8E1",border:"1px solid #E8720C",borderRadius:6,padding:"5px 8px",color:"#8A4B00",fontWeight:600}}>📟 Scannez la pièce à la douchette : la fiche ne change pas le stock.</div>
+    <div style={note}>{rayon}</div>
   </div>);
 }
 
@@ -1592,17 +1592,69 @@ function CadrePiece({designation,reference,source,etat,onRetirer,children}){
   </div>);
 }
 
-function SectionMaterielCommander({v,ficheId,de,client,piecesInit,onSave,typeMateriel,qui,onSuite}){
+// Fenêtre ouverte dès qu'une pièce vient d'être saisie sur la fiche (demande du 28/12/2026) : le choix se fait tout de suite, sans
+// attendre la validation de l'étape. Elle attend que la référence soit complète et que la case soit quittée. « Plus tard » : la pièce
+// reste à choisir dans la section « Pièces » et à la validation de l'étape.
+const signaturePiece=p=>p.cle+"|"+p.reference;
+const caseEcrite=el=>!!el&&(el.tagName==="TEXTAREA"||(el.tagName==="INPUT"&&!["checkbox","radio","button","submit"].includes(el.type)));
+// assez remplie pour demander : une référence complète, sauf pour les pièces qui n'en ont jamais
+const pieceRemplie=p=>(!!p.reference||/^(Bobinage|Rotor|Silentblocs)/.test(p.designation))&&!referenceIncomplete(famille(p.designation),p.reference);
+function FenetreSaisiePiece({detectees,nouvelles,pret,enCours,stock,bloque,erreur,onChoisir}){
+  const vues=useRef(null); // pièces déjà là à l'ouverture de la fiche, déjà choisies ou remises à plus tard
+  if(pret&&vues.current===null)vues.current=new Set(detectees.map(signaturePiece));
+  const fraiches=vues.current?nouvelles.filter(p=>!vues.current.has(signaturePiece(p))&&pieceRemplie(p)):[];
+  const cles=fraiches.map(signaturePiece).join("¤");
+  const [ouverte,setOuverte]=useState(false);
+  const [rappel,setRappel]=useState([]); // pièces prises du stock à scanner
+  useEffect(()=>{
+    if(!cles){setOuverte(false);return;}
+    if(ouverte)return;
+    const active=document.activeElement;let minut=null;
+    const attendre=()=>{clearTimeout(minut);minut=setTimeout(()=>{const a=document.activeElement;if(!(a===active&&caseEcrite(a)))setOuverte(true);},900);};
+    attendre();
+    document.addEventListener("focusout",attendre,true);
+    return()=>{clearTimeout(minut);document.removeEventListener("focusout",attendre,true);};
+  },[cles,ouverte]);
+  if(enCours||!(rappel.length||(ouverte&&fraiches.length)))return null;
+  async function choisir(p,etat){
+    if(!await onChoisir(p,etat))return;
+    vues.current.add(signaturePiece(p));
+    const aScanner=(etat==="stock"||etat==="nonrenouv")&&!stockEnPause()&&stock&&stock.ok&&trouverArticle(stock.articles,p.reference);
+    if(aScanner)setRappel(r=>[...r,p]);
+  }
+  const plusTard=()=>{fraiches.forEach(p=>vues.current.add(signaturePiece(p)));setOuverte(false);};
+  return(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",zIndex:440,display:"flex",alignItems:"center",justifyContent:"center",padding:12}}>
+    <div role="dialog" aria-label="Choix pour la pièce saisie" style={{background:"#fff",borderRadius:14,width:"100%",maxWidth:520,maxHeight:"92vh",overflowY:"auto",padding:"16px 18px",boxShadow:"0 8px 40px rgba(0,0,0,0.3)"}}>
+      {rappel.length&&!(ouverte&&fraiches.length)?<>
+        <p style={{fontSize:17,fontWeight:700,margin:"0 0 10px"}}>📟 Pensez à la douchette</p>
+        {rappel.map(p=><CadrePiece key={p.cle} designation={p.designation} reference={p.reference}><InfoStockPiece p={p} stock={stock}/></CadrePiece>)}
+        <button type="button" onClick={()=>setRappel([])} style={{...S.p1,width:"100%",justifyContent:"center",marginTop:8}}>C'est noté</button>
+      </>:<>
+        <p style={{fontSize:17,fontWeight:700,margin:"0 0 4px"}}>🔧 {fraiches.length>1?"Que faire de ces pièces ?":"Que faire de cette pièce ?"}</p>
+        <p style={{fontSize:13,color:"#6B7280",margin:"0 0 10px"}}>Touchez un choix : il est enregistré tout de suite.</p>
+        {fraiches.map(p=><CadrePiece key={p.cle} designation={p.designation} reference={p.reference}>
+          <BoutonsEtat designation={p.designation} onChoisir={e=>choisir(p,e)} bloque={bloque}/>
+          <InfoStockPiece p={p} stock={stock} avantChoix/>
+        </CadrePiece>)}
+        {erreur&&<div style={{...S.alert,marginTop:8}}>{erreur}</div>}
+        <button type="button" disabled={bloque} onClick={plusTard} style={{...S.p2,width:"100%",justifyContent:"center",marginTop:8}}>Plus tard</button>
+      </>}
+    </div>
+  </div>);
+}
+
+function SectionMaterielCommander({v,ficheId,de,client,piecesInit,onSave,typeMateriel,qui,onSuite,pret,enCours}){
   const [newDesig,setNewDesig]=useState("");const [newRef,setNewRef]=useState("");
   const [occupe,setOccupe]=useState(false);const [message,setMessage]=useState(null);const [erreur,setErreur]=useState(null);
-  const [stock,setStock]=useState(null);const [preleve,setPreleve]=useState(null);
+  const [stock,setStock]=useState(null);
   const ctxPersonne=React.useContext(PersonneCtx);const moi=ctxPersonne&&ctxPersonne.moi;
+  useEtatStock(); // réaffiche si le stock passe en pause ou en service
 
   useEffect(()=>{lireStock().then(setStock);},[piecesInit]);
-  useEffect(()=>{lirePrelevements(de).then(setPreleve);},[de,piecesInit]);
 
   const rows=piecesInit||[];
-  const {nouvelles,modifiees}=comparerPieces(detecterPieces(v,typeMateriel),rows);
+  const detectees=detecterPieces(v,typeMateriel);
+  const {nouvelles,modifiees}=comparerPieces(detectees,rows);
   const proposes=choixProposes(nouvelles,stock&&stock.ok?stock.articles:null);
   const nouvelleRef=new Map(modifiees.map(p=>[p.id,p.reference]));
   const auteur=auteurPieces(qui,moi);
@@ -1617,7 +1669,6 @@ function SectionMaterielCommander({v,ficheId,de,client,piecesInit,onSave,typeMat
       if(onSuite)onSuite(r);
       if(r.demandees.length){notifierDemande(r.demandees,auteur);setMessage("📨 Demande envoyée : "+r.demandees.length+" pièce"+(r.demandees.length>1?"s":"")+" à commander");}
       else setMessage("✅ Enregistré");
-      if(r.avertissement)setErreur(r.avertissement);
       setOccupe(false);return true;
     }catch(e){setErreur("L'enregistrement n'a pas abouti (connexion ?) : réessayez.");setOccupe(false);return false;}
   }
@@ -1642,7 +1693,7 @@ function SectionMaterielCommander({v,ficheId,de,client,piecesInit,onSave,typeMat
         :<BoutonsEtat designation={p.designation} etat={etat} onChoisir={e=>changer(p,e)} bloque={bloque}/>}
       {nouvelleRef.has(p.id)&&<div style={{marginTop:6,fontSize:12,color:"#8A4B00",fontWeight:600}}>La fiche indique maintenant « {nouvelleRef.get(p.id)||"sans référence"} » : touchez un choix pour mettre à jour.</div>}
       {vu&&<div style={{marginTop:6,fontSize:12,fontWeight:600,color:"#4B5563"}}>{vu}</div>}
-      {prisDuStock(p)&&<InfoStockPiece p={p} de={de} stock={stock} preleve={preleve}/>}
+      {prisDuStock(p)&&<InfoStockPiece p={p} stock={stock}/>}
       {p.statut==="Deja_commande"&&<div style={{marginTop:6,fontSize:11,color:"#1B4F8A"}}>En attente de réception (onglet « Matériel »).</div>}
     </CadrePiece>);
   };
@@ -1681,6 +1732,8 @@ function SectionMaterielCommander({v,ficheId,de,client,piecesInit,onSave,typeMat
 
     {erreur&&<div style={{...S.alert,marginTop:10}}>{erreur}</div>}
     <div role="status" style={{fontSize:12,color:"#22863A",fontWeight:600,marginTop:8,minHeight:16}}>{occupe?"Enregistrement…":message||""}</div>
+    <FenetreSaisiePiece detectees={avecCles(detectees)} nouvelles={nouvelles} pret={pret} enCours={enCours||!ficheId} stock={stock} bloque={bloque} erreur={erreur}
+      onChoisir={(p,etat)=>enregistrer({ajouts:[{designation:p.designation,reference:p.reference,statut:statutDeEtat(etat),source:"auto"}]})}/>
   </div>);
 }
 
@@ -1712,7 +1765,7 @@ function ConfirmationPieces({demande,fiche,qui,onFait,onFermer}){
       <div style={{overflowY:"auto",padding:"4px 18px",flex:"1 1 auto",minHeight:0}}>
         {liste.map(p=><CadrePiece key={p.k} designation={p.designation} reference={p.reference} etat={choix[p.k]}>
           <BoutonsEtat designation={p.designation} etat={choix[p.k]} onChoisir={e=>setChoix(c=>({...c,[p.k]:e}))} bloque={occupe}/>
-          {choix[p.k]==="stock"&&<InfoStockPiece p={p} de={fiche.de} stock={stock} preleve={null}/>}
+          {choix[p.k]==="stock"&&<InfoStockPiece p={p} stock={stock}/>}
         </CadrePiece>)}
       </div>
       <div style={{padding:"10px 18px 16px",borderTop:"1px solid #E2E6EA"}}>
@@ -2128,10 +2181,11 @@ function PageDashboard({archivage,admin,clients,fiches,pieces,commandesResume,de
   const [delaisMap,setDelaisMap]=useState({});
   const [exportBusy,setExportBusy]=useState(null);
   const [stockDash,setStockDash]=useState(null);
-  useEffect(()=>{if(admin&&!STOCK_FIGE)lireStock().then(setStockDash);},[admin]);
+  const etatStock=useEtatStock();
+  useEffect(()=>{if(admin&&etatStock!=="pause")lireStock().then(setStockDash);else setStockDash(null);},[admin,etatStock]);
   const alertesCmd=useAlertesDossiers(!!admin); // dossiers de commandes par fournisseur : lignes dont la date limite est dépassée ou proche (administrateur)
   // articles dont le stock a atteint le minimum (même règle que « À renouveler » de la page Stock ; une ligne par groupe de roulements réunis) ; ruptures d'abord
-  const stockBas=admin&&stockDash&&stockDash.ok?stockDash.articles.filter(a=>estPrincipal(a)&&sousMini(a)).sort((a,b)=>(qteEff(a)>0)-(qteEff(b)>0)||String(a.reference).localeCompare(String(b.reference),"fr",{numeric:true})):[];
+  const stockBas=admin&&stockDash&&stockDash.ok?stockDash.articles.filter(a=>estPrincipal(a)&&alerteStock(a.famille)&&sousMini(a)).sort((a,b)=>(qteEff(a)>0)-(qteEff(b)>0)||String(a.reference).localeCompare(String(b.reference),"fr",{numeric:true})):[];
   useEffect(()=>{
     if(!fiches.length){setDelaisMap({});return;}
     const ids=fiches.map(f=>f.id).join(",");
@@ -2247,7 +2301,7 @@ function PageDashboard({archivage,admin,clients,fiches,pieces,commandesResume,de
         {stockBas.slice(0,8).map(a=>{const q=qteEff(a),mi=miniEff(a),ma=maxiEff(a);return(<div key={a.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,background:"#fff",border:"1px solid "+(q<=0?"#F4B4BC":"#F3D9A8"),borderRadius:6,padding:"8px 10px"}}>
           <div style={{fontSize:12,minWidth:0}}>
             <strong style={{fontFamily:MONO_MAT,overflowWrap:"anywhere"}}>{libelleGroupe(a," + ")}</strong>{a.dimensions?" · "+a.dimensions:""}
-            <div style={{fontSize:11,color:"#9CA3AF"}}>mini {mi}{ma!=null?" · maxi "+ma:""}{a.groupe?" · les 2 réunis":""}</div>
+            <div style={{fontSize:11,color:"#9CA3AF"}}>mini {mi}{ma!=null?" · maxi "+ma:""}{a.deuxStocks?" · boîte "+a.qteBoite+" + étagère "+a.qteEtagere:a.groupe?" · les 2 réunis":""}</div>
           </div>
           <span style={{fontWeight:700,fontSize:13,whiteSpace:"nowrap",color:q<=0?"#D73A49":"#B45309"}}>{q<=0?"Rupture":"reste "+q}</span>
         </div>);})}
@@ -4356,8 +4410,8 @@ const onChange=useCallback((id,val)=>setV(p=>{
       {avisRail&&<div style={{...S.alert,marginBottom:14,background:"#FFF8E1",borderColor:"#E8720C",color:"#8A4B00"}}>⚠ {avisRail}</div>}
       {etapesActives.map((nom,i)=><SectionEtape key={nom} nom={nom} idx={i} total={etapesActives.length} actif={actif} pret={chargeFini} validees={validees} v={v} nr={!!nrMap[i]} onChange={onChange} onNR={()=>onChange(cleNr(nom),v[cleNr(nom)]==="Oui"?"Non":"Oui")} onValider={()=>save(i)} onSauvegarder={()=>savePartiel(i)} onEnregistrerEtape={()=>enregistrerModifs(nom)} onAutoSaveChamp={onAutoSaveChamp} sessionTech={sessionTech} techs={techs} clients={clients} onAddClient={onAddClient} saving={saving} ficheId={ficheId} cheminBase={chem.chemin} categories={categoriesDuType(categories,typeMateriel)} photos={photos} onPhotoAdded={onPhotoAdded} onPhotoRemoved={onPhotoRemoved} champsSource={champsActifs} onPageDeGarde={i===0?imprimerPageDeGarde:null}/>)}
 
-      <SectionMaterielCommander v={v} ficheId={ficheId} de={v.de} client={v.client||""} piecesInit={piecesCommande} onSave={setPiecesCommande} typeMateriel={typeMateriel} qui={sessionTech} onSuite={suivre}/>
-      {demandePieces&&<ConfirmationPieces demande={demandePieces} fiche={{de:v.de,client:v.client||""}} qui={sessionTech} onFermer={()=>setDemandePieces(null)} onFait={r=>{setDemandePieces(null);setPiecesCommande(r.pieces);suivre(r);if(r.avertissement)setErreur(r.avertissement);}}/>}
+      <SectionMaterielCommander v={v} ficheId={ficheId} de={v.de} client={v.client||""} piecesInit={piecesCommande} onSave={setPiecesCommande} typeMateriel={typeMateriel} qui={sessionTech} onSuite={suivre} pret={chargeFini} enCours={saving||!!demandePieces}/>
+      {demandePieces&&<ConfirmationPieces demande={demandePieces} fiche={{de:v.de,client:v.client||""}} qui={sessionTech} onFermer={()=>setDemandePieces(null)} onFait={r=>{setDemandePieces(null);setPiecesCommande(r.pieces);suivre(r);}}/>}
       {onOuvrirCommandes&&<SectionCommandesLiees de={v.de} onOuvrirCommandes={onOuvrirCommandes}/>}
 
       <div style={{...S.card,marginTop:8}}>
@@ -6638,7 +6692,7 @@ function PanneauAlerteMail(){
           <span style={{fontSize:12,color:"#6B7280"}}>À partir de :</span>
           <input type="time" value={p.heure} onChange={e=>maj({heure:e.target.value})} style={{...S.inp,width:120}}/>
         </div>
-        <div style={{fontSize:12,color:"#6B7280",lineHeight:1.5}}>Le résumé liste le matériel en attente (à commander, à renouveler){STOCK_FIGE?"":" et les stocks sous leur minimum"}. Il part à la première ouverture de l'appli après cette heure, les jours cochés, seulement s'il y a quelque chose à signaler : au plus un mail par jour.</div>
+        <div style={{fontSize:12,color:"#6B7280",lineHeight:1.5}}>Le résumé liste le matériel en attente (à commander, à renouveler){stockEnPause()?"":" et les stocks sous leur minimum"}. Il part à la première ouverture de l'appli après cette heure, les jours cochés, seulement s'il y a quelque chose à signaler : au plus un mail par jour.</div>
       </div>}
       <div><label style={S.lbl}>Adresse qui reçoit le résumé</label><input value={p.adresse} onChange={e=>maj({adresse:e.target.value})} style={S.inp} placeholder="commandes@pmvservices.fr"/></div>
       <div style={{fontSize:12,color:"#6B7280",lineHeight:1.5}}>L'envoi passe par <strong>EmailJS</strong> (compte gratuit sur emailjs.com, 200 mails par mois). Dans EmailJS, le modèle de mail doit avoir : destinataire <code>{"{{to_email}}"}</code>, objet <code>{"{{sujet}}"}</code>, contenu <code>{"<div style=\"white-space:pre-line\">{{message}}</div>"}</code>.</div>
@@ -6839,6 +6893,11 @@ function PageMateriel({pieces,setPieces,demandesMat,onDemandeMateriel,fiches,onF
   async function changerDemande(id,corps){const ok=await modifierLigneMateriel(id,corps);await rechargerDemandes();return ok;}
   async function supprimerDemande(id){const ok=await supprimerLigneMateriel(id);await rechargerDemandes();return ok;}
   const parId=new Map(fiches.map(f=>[f.id,f]));
+  // garnitures suivies par le stock : leur ligne « Pris du stock » n'est qu'une information (stock en service seulement)
+  const etatStock=useEtatStock();
+  const [articlesStock,setArticlesStock]=useState(null);
+  useEffect(()=>{if(etatStock==="pause"){setArticlesStock(null);return;}lireStock().then(s=>{if(s.ok)setArticlesStock(s.articles);});},[etatStock]);
+  const estSuivie=reference=>!!articlesStock&&suivieParStock(trouverArticle(articlesStock,reference));
   // échéance de la fiche (même calcul que le tableau de bord et le planning)
   const urgenceDe=l=>{const f=l.origine==="piece"?parId.get(l.ficheId):null,v=f&&infos?infos[l.ficheId]:null;return v&&!FICHES_CLOSES.includes(f.statut_chantier)?urgenceInfo(v,f.statut_chantier||"A_demonter"):null;};
   const colonneDe=ficheId=>{const f=parId.get(ficheId);if(!f)return null;const id=f.statut_chantier||"A_demonter",s=STATUTS_CHANTIER.find(x=>x.id===id);return{id,lib:s?s.label:id};};
@@ -6848,13 +6907,13 @@ function PageMateriel({pieces,setPieces,demandesMat,onDemandeMateriel,fiches,onF
       {onDemandeMateriel&&<button onClick={onDemandeMateriel} style={{...S.p1,fontSize:12,padding:"7px 14px",background:"#E8720C"}}>🛒 Faire une demande</button>}
     </div>
     {demandesMat&&demandesMat.disponible===false&&<NoticeTablesMateriel onVerifier={demandesMat.recharger}/>}
-    <VueMateriel pieces={pieces} fiches={fiches} infos={infos} demandes={toutesDemandes} urgenceDe={urgenceDe} colonneDe={colonneDe} onPiece={changerStatutPiece} onDemande={changerDemande} onSupprimerDemande={supprimerDemande}
+    <VueMateriel pieces={pieces} fiches={fiches} infos={infos} demandes={toutesDemandes} estSuivie={estSuivie} urgenceDe={urgenceDe} colonneDe={colonneDe} onPiece={changerStatutPiece} onDemande={changerDemande} onSupprimerDemande={supprimerDemande}
       fournisseurs={<VueDossiers demandes={demandesMat?demandesMat.demandes:[]} pieces={piecesACommander(pieces,fiches,infos)} onPieceStatut={changerStatutPiece} recharger={rechargerDemandes}/>}
       pied={<><PanneauAlerteMail/><PanneauResumeCommercial/></>}/>
   </div>);
 }
 
-// Pièces des fiches atelier déjà commandées (jamais à commander). Le matériel pris du stock n'apparaît plus ici : il est simplement décompté du stock,
+// Pièces des fiches atelier déjà commandées (jamais à commander). Le matériel pris du stock n'apparaît pas ici : la douchette compte le stock,
 // et le stock qui atteint son minimum est signalé sur le tableau de bord et dans le mail du matin.
 function GroupesInfoFiches({pieces}){
   const groupes=[];const idx={};
@@ -6937,7 +6996,7 @@ function VueMaterielCommandes({demandes,disponible,recharger,onDemandeMateriel,p
     setOccupe(null);
   }
   const pAct=piecesFiches.filter(estAReco),pCmd=piecesFiches.filter(p=>p.statut==="Commande"||p.statut==="Recu");
-  const pInfo=piecesFiches.filter(p=>p.statut==="Deja_commande"); // « Pris du stock » n'y figure plus : la pièce est décomptée du stock, c'est tout
+  const pInfo=piecesFiches.filter(p=>p.statut==="Deja_commande"); // « Pris du stock » n'y figure pas : il est dans l'onglet Matériel de l'administrateur
   const nDem=demandes.filter(l=>l.type==="commander").length,nC=nDem+pAct.length,nR=demandes.length-nDem;
   const histo=filtre==="historique";
   const liste=histo?(historique||[]):demandes.filter(l=>filtre==="tous"||l.type===filtre);
