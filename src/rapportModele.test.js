@@ -22,6 +22,23 @@ test("rapport d'une pompe : la valeur ADX s'écrit avec une espace, pas « 200_G
   expect(texte).toContain("Mesure ADX sans variateur : PASS (200 GΩ)");
 });
 
+const rapport = (type, v) => construireRapport(v, {}, { _meta: { type, fiche: [], champs: {}, config: null } });
+const mesures = (type, v) => (JSON.stringify(rapport(type, v).chapitres).match(/Mesure ADX[^"]*/g) || []);
+
+test.each([["Moteur", {}], ["Autre", {}], ["Moto-réducteur", {}], ["Pompe", {}], ["Pompe", { famille_pompe: "DIP" }], ["Ventilateur", {}]])("rapport %s %o : la mesure ADX de la fiche est imprimée", (type, plus) => {
+  expect(mesures(type, { ...plus, sur_variateur: "Non", adx_resultat_novar: "PASS", adx_valeur_novar: "200_GΩ" })).toEqual(["Mesure ADX sans variateur : PASS (200 GΩ)"]);
+});
+
+test("mesure ADX : une case masquée par le variateur, ou la valeur d'un « Non fait », n'est pas imprimée", () => {
+  const v = { sur_variateur: "Oui", adx_resultat_var: "Non fait", adx_valeur_var: "150_GΩ", adx_resultat_novar: "PASS", adx_valeur_novar: "200_GΩ" };
+  expect(mesures("Moteur", v)).toEqual(["Mesure ADX avec variateur : Non fait"]);
+});
+
+test("pompe DIP sans mesure ni capture ADX : pas de chapitre électrique", () => {
+  expect(rapport("Pompe", { famille_pompe: "DIP" }).chapitres.map((c) => c.id)).not.toContain("electrique");
+  expect(captures("Pompe", { famille_pompe: "DIP" })).toEqual([["adx-1", ""], ["adx-2", ""]]);
+});
+
 test("commentaire, retrait et captures ajoutées à la main", () => {
   const data = {
     adx_fiche: JSON.stringify({ "essai/mesure_adx_1.jpg": { caption: "Avant étuvage" }, "essai/capture_adx_1.jpg": { masque: true } }),

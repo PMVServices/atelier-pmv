@@ -96,6 +96,7 @@ export function travauxVentilateurDefaut(nature, v) {
 // Pompe DIP (rapport de travaux, d'après les rapports DE7748 / DE7790 / DE7791 de Veolia) : trois relevés en photo et une conclusion
 export const ANCRES_DIP = [
   { id: "ancien", titre: "Relevé d'information du moteur à l'arrivée", niveau: 1 },
+  { id: "electrique", titre: "Informations électriques", niveau: 1 },
   { id: "pompe", titre: "Pompe", niveau: 1 },
   { id: "nouveau", titre: "Relevé d'information du nouveau moteur", niveau: 1 },
   { id: "conclusion", titre: "Conclusion", niveau: 1 },
@@ -179,6 +180,18 @@ function capturesAppareil(data, fiche) {
 }
 
 // photos._meta (ajouté par les pages de rapport, jamais enregistré) : { type, fiche:[{categorie_nom,url}], champs:{id:{type,label}}, config (brouillon de l'éditeur, sinon la publiée) }
+// Mesures ADX de la fiche, imprimées dans tous les rapports (demande du 28/12/2026). Mêmes conditions que la fiche : la case
+// que le variateur masque n'est pas imprimée, ni la valeur d'une mesure « Non fait ».
+function lignesAdx(v) {
+  const sv = v.sur_variateur;
+  return [["adx_resultat", "adx_valeur", "", !sv], ["adx_resultat_var", "adx_valeur_var", " avec variateur", sv !== "Non"], ["adx_resultat_novar", "adx_valeur_novar", " sans variateur", sv !== "Oui"]]
+    .filter(([r, , , visible]) => visible && has(v[r]))
+    .map(([r, val, lib]) => {
+      const [nombre, unite] = String(v[r] === "Non fait" ? "" : v[val] || "").split("_"); // "200_GΩ" -> "200 GΩ"
+      return ["Mesure ADX" + lib + " : " + clean(v[r]) + (nombre ? " (" + nombre + " " + (unite || "GΩ") + ")" : "")];
+    });
+}
+
 export function construireRapport(v, data, photos) {
   v = valeursSansMoteur(v || {}); data = data || {}; photos = photos || {};
   const meta = photos._meta || null;
@@ -328,6 +341,7 @@ export function construireRapport(v, data, photos) {
     const vMasse = verdict("verdict_masse");
     if (isol("isol_masse")) lignes.push(vMasse ? ["L'isolement à la masse est ", vMasse, " : " + isol("isol_masse") + dar("isol_masse_dar")] : ["Isolement à la masse : " + isol("isol_masse") + dar("isol_masse_dar")]);
     else if (vMasse) lignes.push(["L'isolement à la masse est ", vMasse, "."]);
+    lignes.push(...lignesAdx(v));
     if (lignes.length) b.push({ t: "lignes", lignes });
     capturesAppareil(data, ctxPerso.fiche).forEach((c) => { if (c && c.url) b.push({ t: "capture", url: c.url, legende: has(c.caption) ? String(c.caption).trim() : "" }); });
     const nettoyage = v.nettoyage_hp === "Oui", etuvage = v.etuvage_stator === "Oui";
@@ -426,6 +440,12 @@ function construireRapportDip(v, data, photos, meta, ctxPerso) {
   const ajouter = (id, titre, blocs) => { if (blocs.length) chapitres.push({ id, titre, blocs }); };
   const photo = (cle) => (photos && photos[cle] ? [{ t: "img", url: photos[cle], taille: "mini" }] : []);
   ajouter("ancien", "Relevé d'information du moteur à l'arrivée", photo("dip_ancien"));
+  {
+    const mesures = lignesAdx(v);
+    const b = mesures.length ? [{ t: "lignes", lignes: mesures }] : [];
+    capturesAppareil(data, meta && meta.fiche).forEach((c) => { if (c && c.url) b.push({ t: "capture", url: c.url, legende: has(c.caption) ? String(c.caption).trim() : "" }); });
+    ajouter("electrique", "Informations électriques", b);
+  }
   {
     const b = [];
     const t = has(data.dip_pompe_texte) ? String(data.dip_pompe_texte).trim() : (photos && photos.dip_pompe ? DIP_POMPE_TEXTE_DEFAUT : "");
@@ -561,9 +581,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
     l.push(...ph);
     const serieEt = derniereSerie(v, "");
     if (isol("isol_enroul_min" + serieEt)) l.push(["Isolement entre enroulements, plus petite valeur : " + isol("isol_enroul_min" + serieEt) + dar("isol_enroul_min" + serieEt + "_dar")]);
-    [["adx_resultat_var", "adx_valeur_var", "avec variateur"], ["adx_resultat_novar", "adx_valeur_novar", "sans variateur"]].forEach(([r, val, lib]) => {
-      if (has(v[r])) l.push(["Mesure ADX " + lib + " : " + clean(v[r]) + (isol(val) ? " (" + isol(val) + ")" : "")]);
-    });
+    l.push(...lignesAdx(v));
     if (l.length) b.push({ t: "lignes", lignes: l });
     capturesAppareil(data, meta && meta.fiche).forEach((c) => { if (c && c.url) b.push({ t: "capture", url: c.url, legende: has(c.caption) ? String(c.caption).trim() : "" }); });
     const nettoyage = v.nettoyage_hp === "Oui" || v.nettoyage_hp_m === "Oui", etuvage = v.etuvage_stator === "Oui" || v.etuvage_stator_m === "Oui";
@@ -861,9 +879,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
       if (isol("isol_masse_hp_m" + s)) l.push([lib + ", isolement à la masse : " + isol("isol_masse_hp_m" + s)]);
       if (s && isol("isol_enroul_min_m" + s)) l.push([lib + ", isolement entre enroulements, plus petite valeur : " + isol("isol_enroul_min_m" + s) + dar("isol_enroul_min_m" + s + "_dar")]);
     }
-    [["adx_resultat_var", "adx_valeur_var", "avec variateur"], ["adx_resultat_novar", "adx_valeur_novar", "sans variateur"]].forEach(([r, val, lib]) => {
-      if (has(v[r])) l.push(["Mesure ADX " + lib + " : " + clean(v[r]) + (isol(val) ? " (" + isol(val) + ")" : "")]);
-    });
+    l.push(...lignesAdx(v));
     const b = enLignes(l);
     capturesAppareil(data, meta.fiche).forEach((c) => { if (c && c.url) b.push({ t: "capture", url: c.url, legende: has(c.caption) ? String(c.caption).trim() : "" }); });
     ajouter("electrique", "Informations électriques", b);

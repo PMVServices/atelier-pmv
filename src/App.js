@@ -3438,6 +3438,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       <div style={{marginBottom:10}}><label style={S.lbl}>Texte sous « Pompe »</label><input type="text" value={data.dip_pompe_texte||""} onChange={e=>upd("dip_pompe_texte",e.target.value)} style={S.inp}/></div>
       <div><label style={S.lbl}>Conclusion (une phrase par ligne)</label><textarea value={data.dip_conclusion||""} onChange={e=>upd("dip_conclusion",e.target.value)} style={{...S.inp,minHeight:130,resize:"vertical",fontFamily:"inherit"}}/></div>
     </div>}
+    {dip&&carteCaptures}
 
     {(!generique||pompeAutre)&&<>
     {pompeAutre&&<div style={S.card}>

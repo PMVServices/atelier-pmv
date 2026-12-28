@@ -8,7 +8,7 @@ const v = {
   marque_ventilateur: "Helios", vitesse_ventilateur: "1200", debit_ventilateur: "5000", turbine_diametre: "400", nb_aubes: "12",
   // cases d'une hélice restées remplies après un changement de type : ne doivent pas sortir
   nb_pales: "5", caisson: "Non", grille: "Oui",
-  couplage: "Étoile", isol_masse: "500_GΩ", nettoyage_hp_m: "Oui", isol_masse_hp_m: "900_GΩ", adx_resultat_novar: "PASS", adx_valeur_novar: "200_GΩ",
+  couplage: "Étoile", isol_masse: "500_GΩ", nettoyage_hp_m: "Oui", isol_masse_hp_m: "900_GΩ", adx_resultat_var: "PASS", adx_valeur_var: "200_GΩ",
   essai_vide_avant_v: "Oui", sens_constate_avant: "Correct", balourd_constate: "Important", vib_v_av_mms_avant: "7.2",
   vib_av_mms_avant_m: "2.1", type_roulement_av: "6309 ZZ C3",
   ventilateur_neuf: "Non", etat_roue: "Encrassée", nettoyage_roue: "Oui", paliers_propres: "Non",
@@ -30,7 +30,7 @@ test("la fiche remplit le rapport : chapitres, photos et capture ADX", () => {
   expect(m.couverture).toMatchObject({ titre: "Rapport de travaux DE9003", photo: "vue" });
   expect(urls(m)).toEqual(expect.arrayContaining(["plaque-v", "plaque-m", "adx", "skf", "stator", "dem1", "fini"]));
   const t = texte(m);
-  ["Moteur : MarqueM 7.5 kW 1500 tr/mn", "Turbine : diamètre 400 mm, 12 aubes", "Balourd constaté : important", "Après nettoyage, isolement à la masse : 900 GΩ", "Mesure ADX sans variateur : PASS (200 GΩ)",
+  ["Moteur : MarqueM 7.5 kW 1500 tr/mn", "Turbine : diamètre 400 mm, 12 aubes", "Balourd constaté : important", "Après nettoyage, isolement à la masse : 900 GΩ", "Mesure ADX avec variateur : PASS (200 GΩ)",
     "Poulie ventilateur : diamètre 200 mm", "Courroies : état Usées, changées", "La portée de l'arbre du ventilateur est de 40 mm", "Équilibrage de la roue réalisé"].forEach((s) => expect(t).toContain(s));
   expect(t).not.toContain("Hélice");
   // les notes internes de la fiche ne sortent que par le texte relu dans la page du rapport
