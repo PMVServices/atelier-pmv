@@ -41,11 +41,13 @@ import {appliquerConfig, chargerConfig, surChangementConfig, appliquerStatuts} f
 import PageMaintenance from "./Maintenance";
 import {creerVerrou, BATTEMENT_MS, useVerrous, verrouDeAutrui, idAppareil} from "./verrouFiche";
 import {lireStock, trouverArticle, sousMini, marquePrelevement, lirePrelevements} from "./stockLien";
-import {comparerPieces, choixProposes, devisEnAttente, enregistrerPieces, lirePieces, etatDeStatut, statutDeEtat, aCommander, attendue, figee, peutPasserEnCommande, appliquerSuite, CHAMPS_ECRITS_PAR_SUIVI} from "./suiviPieces";
+import {comparerPieces, choixProposes, enregistrerPieces, lirePieces, etatDeStatut, statutDeEtat, aCommander, attendue, figee, peutPasserEnCommande, appliquerSuite, CHAMPS_ECRITS_PAR_SUIVI, prisDuStock, FICHES_CLOSES} from "./suiviPieces";
 import {STOCK_FIGE} from "./stockFige";
 import {useArchivage, SectionArchivage, CarteArchivage, BandeauArchive} from "./Archivage";
 import {estArchivee, nomArchive} from "./archivePhotos";
-import VueReception, {PiecesDesFiches, piecesAttendues, useDemandesCommandees} from "./Reception";
+import {PiecesDesFiches} from "./Reception";
+import VueMateriel, {useToutesDemandes} from "./VueMateriel";
+import {useInfosFiches, piecesACommander} from "./materiel";
 import {controleVibration} from "./vibrations";
 import {messageSeuil} from "./seuils";
 import ProgrammerAgenda, {SynchroAgenda} from "./ProgrammerAgenda";
@@ -1544,6 +1546,7 @@ function SectionCommandesLiees({de,onOuvrirCommandes}){
 // ou ignorée. Les choix s'enregistrent tout de suite, et la liste est à confirmer à la validation d'une étape (demande du 24/12/2026).
 const ETATS_PIECE=[
   {id:"stock",lib:"Pris du stock",couleur:"#22863A",fond:"#F0FFF4"},
+  {id:"nonrenouv",lib:"Pris, ne pas renouveler",couleur:"#0F766E",fond:"#F0FDFA"},
   {id:"commander",lib:"À commander",couleur:"#E8720C",fond:"#FFF8E1"},
   {id:"deja",lib:"Déjà commandé",couleur:"#1B4F8A",fond:"#EEF4FF"},
   {id:"ignorer",lib:"Ignorer",couleur:"#6B7280",fond:"#F3F4F6"},
@@ -1620,7 +1623,8 @@ function SectionMaterielCommander({v,ficheId,de,client,piecesInit,onSave,typeMat
   }
   const changer=(p,etat)=>{
     const statut=statutDeEtat(etat),reference=nouvelleRef.has(p.id)?nouvelleRef.get(p.id):p.reference;
-    if(etatDeStatut(p.statut)===etat&&reference===p.reference)return;
+    // « pas commandée » par le bureau : retoucher « À commander » redemande la pièce
+    if(p.statut!=="Non_commande"&&etatDeStatut(p.statut)===etat&&reference===p.reference)return;
     enregistrer({majs:[{id:p.id,designation:p.designation,reference,statut,avant:p.statut||"A_recommander"}]});
   };
   async function ajouter(etat){
@@ -1630,13 +1634,15 @@ function SectionMaterielCommander({v,ficheId,de,client,piecesInit,onSave,typeMat
   }
 
   const ligne=p=>{
-    const etat=p.statut==="Recu"||p.statut==="Commande"?"deja":etatDeStatut(p.statut);
+    const etat=p.statut==="Recu"||p.statut==="Commande"?"deja":p.statut==="Non_commande"?"":etatDeStatut(p.statut);
+    const vu=p.statut==="Non_commande"?"✕ Pas commandée (décision du bureau) : touchez « À commander » pour la redemander.":p.statut==="Stock_traite"?"✓ Renouvelée par le bureau":p.statut==="Non_renouvele_vu"||p.statut==="Stock_non_renouvele"?"✓ Vu par le bureau : pas à renouveler":"";
     return(<CadrePiece key={p.id} designation={p.designation} reference={p.reference} source={p.source} etat={etat} onRetirer={p.source==="manuel"&&!figee(p)&&!bloque?()=>enregistrer({retraits:[p.id]}):null}>
       {figee(p)
         ?<div style={{marginTop:6,fontSize:13,fontWeight:700,color:p.statut==="Recu"?"#22863A":"#1B4F8A"}}>{p.statut==="Recu"?"✅ Reçue":"📦 En commande"}{p.updated_at?(p.statut==="Recu"?" le ":" depuis le ")+jourMois(p.updated_at):""}</div>
         :<BoutonsEtat designation={p.designation} etat={etat} onChoisir={e=>changer(p,e)} bloque={bloque}/>}
       {nouvelleRef.has(p.id)&&<div style={{marginTop:6,fontSize:12,color:"#8A4B00",fontWeight:600}}>La fiche indique maintenant « {nouvelleRef.get(p.id)||"sans référence"} » : touchez un choix pour mettre à jour.</div>}
-      {p.statut==="Pris_stock"&&<InfoStockPiece p={p} de={de} stock={stock} preleve={preleve}/>}
+      {vu&&<div style={{marginTop:6,fontSize:12,fontWeight:600,color:"#4B5563"}}>{vu}</div>}
+      {prisDuStock(p)&&<InfoStockPiece p={p} de={de} stock={stock} preleve={preleve}/>}
       {p.statut==="Deja_commande"&&<div style={{marginTop:6,fontSize:11,color:"#1B4F8A"}}>En attente de réception (onglet « Matériel »).</div>}
     </CadrePiece>);
   };
@@ -1654,7 +1660,7 @@ function SectionMaterielCommander({v,ficheId,de,client,piecesInit,onSave,typeMat
       <p style={{fontSize:14,fontWeight:700,margin:0}}>🔧 Pièces : prises du stock ou à commander</p>
       {nCmd+nAtt>0&&<span style={{background:"#FFF8E1",color:"#8A4B00",fontSize:12,padding:"3px 10px",borderRadius:20,fontWeight:600}}>{[nCmd?nCmd+" à commander":"",nAtt?nAtt+" en attente":""].filter(Boolean).join(" · ")}</span>}
     </div>
-    <p style={{fontSize:12,color:"#6B7280",margin:"0 0 10px"}}>« Pris du stock » est proposé quand la pièce est en rayon. « À commander » envoie une demande à l'administrateur. Chaque choix est enregistré tout de suite.</p>
+    <p style={{fontSize:12,color:"#6B7280",margin:"0 0 10px"}}>« Pris du stock » est proposé quand la pièce est en rayon. « Pris, ne pas renouveler » : prise à l'atelier, rien à racheter. « À commander » envoie une demande à l'administrateur. Chaque choix est enregistré tout de suite.</p>
     {!ficheId&&<p style={{fontSize:12,color:"#8A4B00",margin:"0 0 10px",fontWeight:600}}>Validez une étape d'abord pour enregistrer des pièces.</p>}
     {!rows.length&&!nouvelles.length&&<p style={{fontSize:13,color:"#9CA3AF",marginBottom:12}}>Aucune pièce détectée automatiquement. Ajoutez-en ci-dessous si besoin.</p>}
 
@@ -6801,7 +6807,7 @@ function PageMesDemandes({techs,sessionTech,onDemandeMateriel,pieces,fiches}){
           <BadgeTypeMat type={l.type}/>
           <span style={{fontFamily:MONO_MAT,fontWeight:600,overflowWrap:"anywhere",flex:"1 1 140px",minWidth:0}}>{l.designation}</span>
           <span style={{fontWeight:700,whiteSpace:"nowrap"}}>× {l.quantite}</span>
-          <span style={{fontSize:12,fontWeight:700,padding:"3px 10px",borderRadius:20,whiteSpace:"nowrap",background:l.statut==="a_commander"?"#FFF8E1":"#E9F6EC",color:l.statut==="a_commander"?"#8A4B00":"#22863A"}}>{l.statut==="a_commander"?"⏳ En attente":l.statut==="recu"?"✅ Reçu":"📦 Commandé"+(l.date_commande?" "+ilYa(l.date_commande):"")}</span>
+          <span style={{fontSize:12,fontWeight:700,padding:"3px 10px",borderRadius:20,whiteSpace:"nowrap",background:l.statut==="a_commander"?"#FFF8E1":/^non_/.test(l.statut)?"#F3F4F6":"#E9F6EC",color:l.statut==="a_commander"?"#8A4B00":/^non_/.test(l.statut)?"#4B5563":"#22863A"}}>{l.statut==="a_commander"?"⏳ En attente":l.statut==="non_commande"?"✕ Non commandé":l.statut==="non_renouvele"?"✓ Pas à renouveler":l.statut==="recu"?"✅ Reçu":"📦 Commandé"+(l.date_commande?" "+ilYa(l.date_commande):"")}</span>
         </div>))}
       </div>);})}
     </div>
@@ -6809,60 +6815,41 @@ function PageMesDemandes({techs,sessionTech,onDemandeMateriel,pieces,fiches}){
   </div>);
 }
 
-function PageMateriel({pieces,setPieces,demandesMat,onDemandeMateriel,fiches,onFicheUpdated}){
-  const [vueMat,setVueMat]=useState(()=>{try{const m=localStorage.getItem("pmv_materiel_vue");return m==="demandes"||m==="reception"?m:"dossiers";}catch(e){return "dossiers";}});
-  const [commandees,rechargerCommandees]=useDemandesCommandees();
-  const nbAttendu=piecesAttendues(pieces,fiches).length+commandees.filter(d=>d.statut==="commande").length;
-  // fiches à commander dont le devis n'est pas encore accepté : signalées avant de passer commande
-  const [sansDevis,setSansDevis]=useState(()=>new Set());
-  const idsACommander=[...new Set(pieces.filter(estAReco).map(p=>p.fiche_id).filter(Boolean))].join(",");
-  useEffect(()=>{
-    let annule=false;
-    if(!idsACommander){setSansDevis(new Set());return undefined;}
-    db.get("fiche_valeurs","?fiche_id=in.("+idsACommander+")&champ_id=in.(devis_necessaire,bon_commande_recu)").then(rows=>{
-      if(annule||!Array.isArray(rows))return;
-      const par={};rows.forEach(r=>{(par[r.fiche_id]=par[r.fiche_id]||{})[r.champ_id]=r.valeur;});
-      setSansDevis(new Set(Object.keys(par).filter(id=>devisEnAttente(par[id]))));
-    }).catch(()=>{});
-    return()=>{annule=true;};
-  },[idsACommander]);
-  const choisirVueMat=v=>{setVueMat(v);try{localStorage.setItem("pmv_materiel_vue",v);}catch(e){/* mémorisation facultative */}};
+function PageMateriel({pieces,setPieces,demandesMat,onDemandeMateriel,fiches,onFicheUpdated,infos}){
+  const [toutesDemandes,rechargerToutes]=useToutesDemandes();
   useEffect(()=>{
     // fetch direct : un échec réseau ne doit pas vider la liste
     fetch(SUPA_URL+"/rest/v1/suivi_pieces?order=created_at.desc",{headers:H}).then(r=>r.json()).then(rows=>{if(Array.isArray(rows))setPieces(rows);}).catch(()=>{});
   },[]);
-  async function changerStatutPiece(id,statut){
+  async function changerStatutPiece(id,statut,options){
     try{
       const quand=new Date().toISOString();
       const r=await fetch(SUPA_URL+"/rest/v1/suivi_pieces?id=eq."+id,{method:"PATCH",headers:{...H,"Prefer":"return=minimal"},body:JSON.stringify({statut,updated_at:quand})});
       if(!r.ok)return false;
       const p=pieces.find(x=>x.id===id);
       setPieces(prev=>prev.map(x=>x.id===id?{...x,statut,updated_at:quand}:x));
-      // la fiche suit : « En commande » à la commande, « À remonter » quand tout est arrivé
-      if(p&&p.fiche_id&&(statut==="Commande"||statut==="Recu")){
-        try{const s=await appliquerSuite(p.fiche_id,statut==="Recu"?"reception":"commande");if(s.statut&&onFicheUpdated)onFicheUpdated(p.fiche_id,{statut_chantier:s.statut});}catch(e){/* la colonne se règle à la main sur le planning */}
+      // la fiche suit : « En commande » à la commande, « À remonter » quand plus rien n'est attendu
+      if(!(options&&options.sansSuite)&&p&&p.fiche_id&&["Commande","Recu","Non_commande"].includes(statut)){
+        try{const s=await appliquerSuite(p.fiche_id,statut==="Commande"?"commande":"reception");if(s.statut&&onFicheUpdated)onFicheUpdated(p.fiche_id,{statut_chantier:s.statut});}catch(e){/* la colonne se règle à la main sur le planning */}
       }
       return true;
     }catch(e){return false;}
   }
-  async function changerDemande(id,corps){
-    const ok=await modifierLigneMateriel(id,corps);
-    await rechargerCommandees();if(demandesMat)await demandesMat.recharger();
-    return ok;
-  }
+  const rechargerDemandes=async()=>{await rechargerToutes();if(demandesMat)await demandesMat.recharger();};
+  async function changerDemande(id,corps){const ok=await modifierLigneMateriel(id,corps);await rechargerDemandes();return ok;}
+  async function supprimerDemande(id){const ok=await supprimerLigneMateriel(id);await rechargerDemandes();return ok;}
+  const parId=new Map(fiches.map(f=>[f.id,f]));
+  // échéance de la fiche (même calcul que le tableau de bord et le planning)
+  const urgenceDe=l=>{const f=l.origine==="piece"?parId.get(l.ficheId):null,v=f&&infos?infos[l.ficheId]:null;return v&&!FICHES_CLOSES.includes(f.statut_chantier)?urgenceInfo(v,f.statut_chantier||"A_demonter"):null;};
   return(<div style={{maxWidth:"var(--lp,900px)",margin:"0 auto",padding:"20px 16px"}}>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14,flexWrap:"wrap",gap:10}}>
       <h2 style={{fontSize:20,fontWeight:700,margin:0}}>🔧 Matériel</h2>
       {onDemandeMateriel&&<button onClick={onDemandeMateriel} style={{...S.p1,fontSize:12,padding:"7px 14px",background:"#E8720C"}}>🛒 Faire une demande</button>}
     </div>
-    <div role="tablist" aria-label="Vue du matériel" style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}>
-      {[["dossiers","📁 Dossiers par fournisseur"],["demandes","🛒 Demandes et pièces"],["reception","📬 En commande"+(nbAttendu?" ("+nbAttendu+")":"")]].map(([id,lib])=><button key={id} type="button" role="tab" aria-selected={vueMat===id} onClick={()=>choisirVueMat(id)} style={{padding:"8px 18px",minHeight:44,borderRadius:22,border:"1.5px solid "+(vueMat===id?"#1B4F8A":"#D1D5DB"),background:vueMat===id?"#1B4F8A":"#fff",color:vueMat===id?"#fff":"#374151",fontSize:14,fontWeight:700,cursor:"pointer"}}>{lib}</button>)}
-    </div>
-    {vueMat==="dossiers"
-      ?<VueDossiers demandes={demandesMat?demandesMat.demandes:[]} pieces={pieces} sansDevis={sansDevis} onPieceStatut={changerStatutPiece} recharger={demandesMat?async()=>{await demandesMat.recharger();await rechargerCommandees();}:undefined}/>
-      :vueMat==="reception"
-      ?<VueReception pieces={pieces} fiches={fiches} demandes={commandees} onPiece={changerStatutPiece} onDemande={changerDemande}/>
-      :<VueMaterielCommandes demandes={demandesMat?demandesMat.demandes:[]} disponible={demandesMat?demandesMat.disponible:null} recharger={demandesMat?async()=>{await demandesMat.recharger();await rechargerCommandees();}:async()=>{}} onDemandeMateriel={onDemandeMateriel} piecesFiches={pieces} sansDevis={sansDevis} onPieceStatut={changerStatutPiece}/>}
+    {demandesMat&&demandesMat.disponible===false&&<NoticeTablesMateriel onVerifier={demandesMat.recharger}/>}
+    <VueMateriel pieces={pieces} fiches={fiches} infos={infos} demandes={toutesDemandes} urgenceDe={urgenceDe} onPiece={changerStatutPiece} onDemande={changerDemande} onSupprimerDemande={supprimerDemande}
+      fournisseurs={<VueDossiers demandes={demandesMat?demandesMat.demandes:[]} pieces={piecesACommander(pieces,fiches,infos)} onPieceStatut={changerStatutPiece} recharger={rechargerDemandes}/>}
+      pied={<><PanneauAlerteMail/><PanneauResumeCommercial/></>}/>
   </div>);
 }
 
@@ -7120,7 +7107,8 @@ export default function App(){
   const demandesMat=useDemandesMateriel();
   const [vueCommandesInit,setVueCommandesInit]=useState(null);
   const [origineDemande,setOrigineDemande]=useState("dashboard");
-  const piecesAReco=pieces.filter(estAReco);
+  const infosPieces=useInfosFiches(pieces); // devis, échéance et technicien des fiches qui ont des pièces
+  const piecesAReco=piecesACommander(pieces,fiches,infosPieces);
   const badgeMateriel=demandesMat.demandes.length+piecesAReco.length;
   const badgeCommandes=commandesAlerte;
   function ouvrirDemande(depuis){setOrigineDemande(depuis);setPage("demande");}
@@ -7276,7 +7264,7 @@ export default function App(){
       }}
       rapports={{champsDe:champsRapportListe,categories:(categories||[]).map(c=>c.nom).filter(Boolean),fiches:fiches,apercu:apercuRapportMaintenance,preparer:(type,ficheId)=>preparerRapport(ficheId,type,null)}}
       rendreApercu={(liste,etape)=><div>{liste.map(c=><UnChamp key={c.id} c={c} v={{}} onChange={()=>{}} techs={techs} clients={clients} onAddClient={()=>{}} ficheId={null} cheminBase="" photos={[]} onPhotoAdded={()=>{}} onPhotoRemoved={()=>{}} etape={etape}/>)}</div>}/>}
-    {page==="dashboard"&&role!=="maintenance"&&(commercial?<DashboardCommercial suivi={suivi} items={navItems} onNaviguer={setPage} clients={clients}/>:<PageDashboard archivage={archivage} admin={admin} clients={clients} fiches={fiches} pieces={pieces} commandesResume={commandesResume} demandesMat={demandesMat} onDemandeMateriel={()=>ouvrirDemande("dashboard")} onVoirMateriel={voirMaterielCommandes} onOuvrirFiche={f=>{setFicheOuverte(f);setPage("fiche");}} onNaviguer={setPage}/>)}
+    {page==="dashboard"&&role!=="maintenance"&&(commercial?<DashboardCommercial suivi={suivi} items={navItems} onNaviguer={setPage} clients={clients}/>:<PageDashboard archivage={archivage} admin={admin} clients={clients} fiches={fiches} pieces={piecesAReco} commandesResume={commandesResume} demandesMat={demandesMat} onDemandeMateriel={()=>ouvrirDemande("dashboard")} onVoirMateriel={voirMaterielCommandes} onOuvrirFiche={f=>{setFicheOuverte(f);setPage("fiche");}} onNaviguer={setPage}/>)}
     {page==="accueil"&&<EcritureAtelier><PageAccueil fiches={fiches} setFiches={setFiches} categories={categories} onNew={()=>askIdent(t=>{setSessionTech(t);setPage("choix");})} onOpen={f=>{setFicheOuverte(f);setPage("fiche");}} onApercu={f=>{setOuvrirApercu(true);setFicheOuverte(f);setPage("fiche");}} onStatutChange={onStatutChange} onDupliquer={dupliquerFiche}/></EcritureAtelier>}
     {page==="choix"&&<EcritureAtelier><PageChoix onChoisir={m=>{if(m!=="Moteur"&&m!=="Pompe"&&m!=="Moto-réducteur"&&m!=="Ventilateur"&&m!=="Autre"&&m!==TYPE_CHEMINEE){alert("Bientôt disponible.");return;}setFicheOuverte(null);setTypeMat(m);setPage("fiche");}} onRetour={()=>{setPage(retourFiche);setRetourFiche("accueil");}}/></EcritureAtelier>}
     {page==="fiche"&&<EcritureAtelier><PageFiche key={"fiche-"+cleFiche} onReouvrir={reouvrirFiche} ficheInit={ficheOuverte} typeMateriel={ficheOuverte?.type_materiel||typeMat} sessionTech={sessionTech||"—"} techs={techs} clients={clients} onAddClient={onAddClient} categories={categories} onRetour={()=>{setPage(retourFiche);setRetourFiche("accueil");setFicheOuverte(null);}} onFicheUpdated={onFicheUpdated} ouvrirApercu={ouvrirApercu} onClearApercu={()=>setOuvrirApercu(false)} onOpenRapport={id=>{setRapportFicheId(id);setPage("rapport");}} onOuvrirCommandes={SUIVI_COMMANDES?()=>setPage("commandes"):null} seedValeurs={seedValeurs} onSeedConsumed={()=>setSeedValeurs(null)}/></EcritureAtelier>}
@@ -7284,7 +7272,7 @@ export default function App(){
     {page==="rapport"&&!rapportFicheId&&<PageRapportsListe fiches={fiches} onOpen={f=>setRapportFicheId(f.id)}/>}
     {page==="rapport"&&rapportFicheId&&((fiches.find(f=>f.id===rapportFicheId)||{}).type_materiel===TYPE_CHEMINEE?<PageRapportCheminee ficheId={rapportFicheId} techs={techs} statutChantier={(fiches.find(f=>f.id===rapportFicheId)||{}).statut_chantier} onStatutChange={onStatutChange} onRetour={()=>setRapportFicheId(null)}/>:<PageRapport ficheId={rapportFicheId} typeMateriel={(fiches.find(f=>f.id===rapportFicheId)||{}).type_materiel||"Moteur"} statutChantier={(fiches.find(f=>f.id===rapportFicheId)||{}).statut_chantier} onStatutChange={onStatutChange} techs={techs} onRetour={()=>setRapportFicheId(null)}/>)}
     {page==="suivi"&&(admin
-      ?<PageMateriel pieces={pieces} setPieces={setPieces} demandesMat={demandesMat} onDemandeMateriel={()=>ouvrirDemande("suivi")} fiches={fiches} onFicheUpdated={onFicheUpdated}/>
+      ?<PageMateriel pieces={pieces} setPieces={setPieces} demandesMat={demandesMat} onDemandeMateriel={()=>ouvrirDemande("suivi")} fiches={fiches} onFicheUpdated={onFicheUpdated} infos={infosPieces}/>
       :<PageMesDemandes techs={techs} sessionTech={sessionTech} onDemandeMateriel={()=>ouvrirDemande("suivi")} pieces={pieces} fiches={fiches}/>)}
     {page==="chantier"&&<EcritureAtelier><PageChantier fiches={fiches} techs={techs} clients={clients} onAddClient={onAddClient} categories={categories} sessionTech={sessionTech} onOuvrirAtelier={ouvrirAtelierDepuisChantier} onMaterielMaj={demandesMat.recharger}/></EcritureAtelier>}
     {page==="stockage"&&<PageStockage fiches={fiches} archivage={archivage} admin={admin} onRetour={()=>setPage("accueil")}/>}

@@ -1,6 +1,9 @@
 // Suivi des pièces demandées sur les fiches atelier (demande du 24/12/2026) : à commander → en commande → reçue.
 // Statuts de la table suivi_pieces : A_recommander (ou vide), Commande (en commande), Deja_commande (déjà commandée, attendue),
 // Recu, Pris_stock (décomptée du stock), Ignore (« ne pas demander », gardé pour ne pas reposer la question). Aucune colonne nouvelle.
+// Onglet Matériel (demande du 28/12/2026) : « traitée » = le bureau s'en est occupé. Non_commande (à commander → pas commandée),
+// Stock_traite (prise du stock → renouvelée), Stock_non_renouvele (prise du stock → pas à renouveler, décidé au bureau),
+// Non_renouvele (« Pris, ne pas renouveler » choisi sur la fiche, pas encore vu) puis Non_renouvele_vu (vu par le bureau).
 // Le stock n'est touché que par « Pris du stock » : commander ou recevoir une pièce ne le change jamais.
 import {db, SUPA_URL, H} from "./supabase";
 import {lireStock, trouverArticle, appliquerPrelevements} from "./stockLien";
@@ -10,8 +13,12 @@ export const aCommander = (p) => !p.statut || p.statut === "A_recommander";
 export const attendue = (p) => p.statut === "Commande" || p.statut === "Deja_commande";
 // suivie par l'administrateur (onglet Matériel) : la fiche ne change plus le choix
 export const figee = (p) => p.statut === "Commande" || p.statut === "Recu";
-export const etatDeStatut = (s) => (s === "Deja_commande" ? "deja" : s === "Pris_stock" ? "stock" : s === "Ignore" ? "ignorer" : "commander");
-export const statutDeEtat = (e) => (e === "deja" ? "Deja_commande" : e === "stock" ? "Pris_stock" : e === "ignorer" ? "Ignore" : "A_recommander");
+const STOCK = ["Pris_stock", "Stock_traite"], NON_RENOUVELE = ["Non_renouvele", "Non_renouvele_vu", "Stock_non_renouvele"];
+// décisions prises au bureau : la fiche ne les efface pas quand elle ne signale plus la pièce
+export const DECIDEES = ["Non_commande", "Stock_traite", "Stock_non_renouvele", "Non_renouvele_vu"];
+export const prisDuStock = (p) => STOCK.includes(p.statut) || NON_RENOUVELE.includes(p.statut);
+export const etatDeStatut = (s) => (s === "Deja_commande" ? "deja" : STOCK.includes(s) ? "stock" : NON_RENOUVELE.includes(s) ? "nonrenouv" : s === "Ignore" ? "ignorer" : "commander");
+export const statutDeEtat = (e) => (e === "deja" ? "Deja_commande" : e === "stock" ? "Pris_stock" : e === "nonrenouv" ? "Non_renouvele" : e === "ignorer" ? "Ignore" : "A_recommander");
 export const devisEnAttente = (v) => !!v && v.devis_necessaire === "Oui" && v.bon_commande_recu !== "Oui";
 export const FICHES_CLOSES = ["Termine", "Abandonne"];
 // colonnes du planning qu'une commande ne déplace pas (démontage pas fini, fin des travaux, fiche close)
@@ -32,7 +39,7 @@ export function comparerPieces(detectees, enregistrees) {
   const modifiees = det.filter((d) => { const r = parCle.get(d.cle); return !!r && libre(r) && (r.reference || "") !== (d.reference || ""); })
     .map((d) => ({...d, id: parCle.get(d.cle).id, statut: parCle.get(d.cle).statut}));
   const vues = new Set(det.map((d) => d.cle));
-  const obsoletes = enr.filter((r) => libre(r) && !vues.has(r.cle));
+  const obsoletes = enr.filter((r) => libre(r) && !DECIDEES.includes(r.statut) && !vues.has(r.cle));
   return {nouvelles, modifiees, obsoletes};
 }
 
@@ -117,13 +124,13 @@ export async function enregistrerPieces({ficheId, de, client, qui, ajouts = [], 
   }
   const pieces = await lirePieces(ficheId);
   let avertissement = null;
-  const prises = pieces.some((p) => p.statut === "Pris_stock");
+  const prises = pieces.some(prisDuStock);
   if (STOCK_FIGE) { /* stock en pause : « Pris du stock » est un simple choix, rien n'est décompté */ }
   else if (!de) { if (prises) avertissement = "Pièces enregistrées. Renseignez le N° DE de la fiche pour décompter le stock."; }
   else {
     const stock = await lireStock();
     if (stock.ok) {
-      try { await appliquerPrelevements({de, qui, pieces: pieces.map((p) => ({designation: p.designation, reference: p.reference, etat: p.statut === "Pris_stock" ? "stock" : "autre"})), articles: stock.articles}); }
+      try { await appliquerPrelevements({de, qui, pieces: pieces.map((p) => ({designation: p.designation, reference: p.reference, etat: prisDuStock(p) ? "stock" : "autre"})), articles: stock.articles}); }
       catch (e) { avertissement = "Pièces enregistrées, mais le stock n'a pas pu être mis à jour (connexion ?)."; }
     } else if (prises) avertissement = "Pièces enregistrées. Le stock n'est pas disponible pour l'instant : rien n'a été décompté.";
   }

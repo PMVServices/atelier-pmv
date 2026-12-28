@@ -133,9 +133,9 @@ export function genHtml(v,photos,sc,comm,pieces,nrMap,champsData,etapesData,opts
   // Commentaires
   if(comm){html+="<p style='font-weight:bold;margin:8px 0 4px;'>Commentaires</p><div class='comment'>"+comm+"</div>";}
 
-  // Matériel : à commander, déjà commandé (matériel utilisé), pris du stock
+  // Matériel : à commander, déjà commandé (matériel utilisé), pris du stock, non commandé
   var piecesOk=(pieces||[]).filter(function(p){return p.checked!==false;});
-  [["Matériel à commander",function(p){return !p.statut||p.statut==="A_recommander";}],["Matériel en commande",function(p){return p.statut==="Commande";}],["Matériel reçu",function(p){return p.statut==="Recu";}],["Matériel déjà commandé (utilisé)",function(p){return p.statut==="Deja_commande";}],["Matériel pris du stock",function(p){return p.statut==="Pris_stock";}]].forEach(function(g){
+  [["Matériel à commander",function(p){return !p.statut||p.statut==="A_recommander";}],["Matériel en commande",function(p){return p.statut==="Commande";}],["Matériel reçu",function(p){return p.statut==="Recu";}],["Matériel déjà commandé (utilisé)",function(p){return p.statut==="Deja_commande";}],["Matériel pris du stock",function(p){return p.statut==="Pris_stock"||p.statut==="Stock_traite";}],["Matériel pris du stock, à ne pas renouveler",function(p){return p.statut==="Non_renouvele"||p.statut==="Non_renouvele_vu"||p.statut==="Stock_non_renouvele";}],["Matériel non commandé",function(p){return p.statut==="Non_commande";}]].forEach(function(g){
     var l=piecesOk.filter(g[1]);
     if(l.length>0){
       html+="<p style='font-weight:bold;margin:8px 0 4px;'>"+g[0]+"</p><ul style='padding-left:18px;font-size:9pt;'>";

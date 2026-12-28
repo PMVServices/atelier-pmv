@@ -2,6 +2,7 @@ import {SUPA_URL, H, db} from "./supabase";
 import {reunirStocks, qteEff, miniEff, maxiEff, estPrincipal, libelleGroupe} from "./stockGroupes";
 import {lireStore, lignesAAlerter, ligneAlerte} from "./dossiersCommandes";
 import {STOCK_FIGE} from "./stockFige";
+import {lireInfos, piecesACommander} from "./materiel";
 
 // Résumé quotidien par mail (EmailJS) : une seule alerte par jour qui regroupe le matériel en attente et les stocks
 // sous leur minimum (le quota gratuit d'EmailJS est de 200 mails par mois, d'où pas de mail à chaque action).
@@ -33,6 +34,13 @@ const origine=l=>{
   if(id.startsWith("stock-")||String(l.commentaire||"").startsWith("Stock bas"))return "stock";
   return "demande";
 };
+// pièces qu'il y a vraiment lieu de commander ; si les fiches ne se lisent pas, on les garde toutes
+async function filtrerPieces(pieces,lire){
+  const ids=[...new Set(pieces.map(p=>p.fiche_id).filter(Boolean))];
+  if(!ids.length)return pieces;
+  const [fiches,infos]=await Promise.all([lire("fiches?id=in.("+ids.join(",")+")&select=id,statut_chantier,type_materiel"),lireInfos(ids)]);
+  return infos?piecesACommander(pieces,fiches,infos):pieces;
+}
 // Lit l'état du matériel et du stock et compose le mail. Renvoie null si rien n'a pu être lu (hors ligne).
 export async function composerResume(){
   let lectures=0;
@@ -47,6 +55,7 @@ export async function composerResume(){
     lire("parametres_app?select=valeur&cle=eq.commandes_dossiers"),
   ]);
   if(!lectures)return null;
+  const piecesACmd=await filtrerPieces(pieces,lire);
   // dossiers de commandes par fournisseur (administrateur) : lignes dont la date limite « à commander avant le » est dépassée ou proche
   const maintenant=new Date();
   const alertesCmd=lignesAAlerter(lireStore(dossBruts[0]?dossBruts[0].valeur:""),{dem:new Set(dem.map(x=>String(x.id))),fiche:new Set(pieces.map(x=>String(x.id)))},maintenant);
@@ -63,7 +72,7 @@ export async function composerResume(){
     return "• "+libelleGroupe(a," + ")+(a.dimensions?" ("+a.dimensions+")":"")+" : reste "+q+(a.groupe?" au total des deux":"")+" (minimum "+mi+(ma!=null?", maximum "+ma:"")+") — à commander : "+Math.max(0,cible-q)+(q<=0?"  ⚠ RUPTURE":"");
   };
   const bloc=(titre,lignes)=>lignes.length?titre+" ("+lignes.length+")\n"+lignes.slice(0,MAX_LIGNES).join("\n")+(lignes.length>MAX_LIGNES?"\n… et "+(lignes.length-MAX_LIGNES)+" autres (voir l'appli)":"")+"\n\n":"";
-  const commander=aCommander.map(ligneDemande).concat(pieces.map(lignePiece));
+  const commander=aCommander.map(ligneDemande).concat(piecesACmd.map(lignePiece));
   const renouveler=aRenouveler.map(ligneDemande);
   const vide=!commander.length&&!renouveler.length&&!bas.length&&!alertesCmd.length;
   const message="Résumé du "+new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})+"\n\n"
