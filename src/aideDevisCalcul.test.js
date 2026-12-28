@@ -1,4 +1,4 @@
-import {termesDE, motifDE, compterTemps, texteHeures, preparerAide, htmlAideDevis, valeurLisible} from "./aideDevisCalcul";
+import {termesDE, motifDE, compterTemps, texteHeures, preparerAide, valeurLisible, quandEvenement} from "./aideDevisCalcul";
 
 const ev = (id, agendaId, debut, fin, titre = "Atelier DE7544 POMPE démontage", plus = {}) => ({id, agendaId, agenda: agendaId.toUpperCase(), titre, description: "", debut, fin, journee: false, ...plus});
 const MAINTENANT = new Date("2026-12-28T12:00:00+01:00");
@@ -90,26 +90,23 @@ describe("contenu de la fiche", () => {
   });
 
   test("matériel, demande, pièces et éléments abîmés", () => {
-    expect(aide.materiel.map((l) => l.label + "=" + l.valeur)).toEqual(["Type de matériel=Moteur", "Identification / lieu=Station 2", "Marque moteur=Marque rare", "Puissance=5,5 kW"]);
-    expect(aide.demande[0].valeur).toBe("Fait du bruit");
+    expect(aide.titre).toBe("Moteur — Marque rare 5,5 kW");
+    expect(aide.lieu).toBe("Station 2");
+    expect(aide.materiel.map((l) => l.label + "=" + l.valeur)).toEqual(["Marque moteur=Marque rare", "Puissance=5,5 kW"]);
+    expect(aide.demande).toBe("Fait du bruit");
     expect(aide.pieces.map((p) => [p.designation, p.etat, p.quantite])).toEqual([["Roulement avant moteur", "prise du stock", 1], ["Ventilateur", "repérée sur la fiche", 1], ["Clavette", "à commander (demande)", 2]]);
     expect(aide.abimes).toEqual([{label: "État roulement avant", valeur: "HS"}, {label: "État visuel arbre avant", valeur: "Marqué"}]);
   });
-  test("résumé et remarques", () => {
-    const r = Object.fromEntries(aide.resume.map((l) => [l.label, l.valeur]));
-    expect(r["Présent"]).toBe("Accouplement (à doigts)");
-    expect(r["Hors norme"]).toMatch(/Mesure arbre avant : 24,95 mm — Hors tolérance/);
-    expect(r["Pas pu être fait"]).toBe("Essais : non réalisable (Pas d'alimentation)");
-    expect(r["Étapes validées"]).toBe("Entrée");
+  test("à savoir et remarques", () => {
+    expect(aide.presents).toEqual(["Accouplement (à doigts)"]);
+    expect(aide.neufs).toEqual([]);
+    expect(aide.horsNorme.join("\n")).toMatch(/Mesure arbre avant : 24,95 mm — Hors tolérance/);
+    expect(aide.pasFait).toEqual(["Essais : non réalisable (Pas d'alimentation)"]);
+    expect(aide.etapesFaites).toEqual(["Entrée"]);
     expect(aide.remarques.map((l) => l.valeur)).toEqual(["Changer les roulements", "Urgent"]);
   });
-  test("la page ne laisse pas passer de balise venue d'une case ou d'un événement", () => {
-    const temps = compterTemps([ev("1", "paul", "2026-12-21T08:00:00+01:00", "2026-12-21T10:00:00+01:00", "DE7544 <img src=x>")], {de: "DE7544", maintenant: MAINTENANT});
-    const h = htmlAideDevis({de: "DE7544", client: valeurs.client, aide, temps, maintenant: MAINTENANT});
-    expect(h).toContain("Client &lt;b&gt;test&lt;/b&gt;");
-    expect(h).toContain("DE7544 &lt;img src=x&gt;");
-    expect(h).not.toContain("<img");
-    expect(h).toContain("Temps total passé</td><td>2 h");
+  test("date d'un événement sur la journée", () => {
+    expect(quandEvenement({debut: "2026-12-23", journee: true})).toBe("23/12/2026");
   });
   test("lecture d'une case", () => {
     expect(valeurLisible({id: "j", type: "joints"}, {j: JSON.stringify([{int: "20", ext: "35", ep: "7", type: "Double"}])})).toBe("20x35x7 DL");
