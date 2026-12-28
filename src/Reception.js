@@ -2,7 +2,7 @@ import React from "react";
 import {attendue, FICHES_CLOSES} from "./suiviPieces";
 
 // Pièces des fiches atelier en lecture seule, sur la page Matériel du technicien (« Mes demandes »).
-// La réception se note côté bureau : Matériel → Traité (VueMateriel.js).
+// La réception se note côté bureau : Matériel → À recevoir (VueMateriel.js).
 const BLEU = "#1B4F8A";
 const CARTE = {background: "#fff", border: "1px solid #E2E6EA", borderRadius: 12, overflow: "hidden"};
 const LIGNE = {display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "10px 14px", borderTop: "1px solid #EEF1F5"};

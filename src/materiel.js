@@ -7,7 +7,7 @@ import {devisEnAttente, FICHES_CLOSES} from "./suiviPieces";
 
 const CHAMPS_TECH = ["tech_demontage", "tech_demontage_m", "tech_demontage_p", "tech_demontage_r", "tech_demontage_v", "tech_remontage", "tech_entree"];
 // cases de la fiche dont l'onglet a besoin : échéance, devis, technicien de l'étape
-export const CHAMPS_INFOS = ["date_entree", "delai_valeur", "delai_unite", "delai_date", "delai_echeance", "devis_necessaire", "bon_commande_recu", "echeance_fin", ...CHAMPS_TECH];
+export const CHAMPS_INFOS = ["date_entree", "delai_valeur", "delai_unite", "delai_date", "delai_echeance", "devis_necessaire", "bon_commande_recu", "echeance_fin", "piece_perron", ...CHAMPS_TECH];
 
 const txt = (x) => String(x == null ? "" : x).trim();
 
@@ -78,6 +78,15 @@ export const DECISIONS = {
   renouvele: "✓ Renouvelée", nonRenouvele: "✓ Pas à renouveler", nonRenouveleBureau: "✓ Pas à renouveler",
 };
 export const attendueLigne = (l) => l.decision === "commande" || l.decision === "deja";
+// « À recevoir » : les pièces commandées pour les travaux, jamais les renouvellements de stock (ceux-là restent dans « Traité »)
+export const aRecevoirLigne = (l) => attendueLigne(l) && l.sorte === "commander" && !FICHES_CLOSES.includes(l.statutFiche);
+// ce que la réception fera de la fiche (même règle qu'apresReception dans suiviPieces.js) : elle ne passe « À remonter » que depuis « En commande »
+export function effetReception(ficheId, lignes, colonne, valeurs) {
+  if (colonne !== "En_commande") return {cause: "colonne"};
+  if (valeurs && valeurs.piece_perron === "Oui") return {cause: "perron"};
+  const reste = lignes.filter((l) => l.origine === "piece" && l.ficheId === ficheId && l.sorte === "commander" && !l.decision).length;
+  return reste ? {cause: "reste", reste} : {cause: null};
+}
 
 const STATUT_PIECE = {commande: "Commande", pasCommande: "Non_commande", renouvele: "Stock_traite", nonRenouveleBureau: "Stock_non_renouvele", nonRenouvele: "Non_renouvele_vu", recu: "Recu", pasRecue: "Commande"};
 const STATUT_DEMANDE = {commande: "commande", pasCommande: "non_commande", renouvele: "commande", nonRenouveleBureau: "non_renouvele", nonRenouvele: "non_renouvele", recu: "recu", pasRecue: "commande"};

@@ -6841,13 +6841,14 @@ function PageMateriel({pieces,setPieces,demandesMat,onDemandeMateriel,fiches,onF
   const parId=new Map(fiches.map(f=>[f.id,f]));
   // échéance de la fiche (même calcul que le tableau de bord et le planning)
   const urgenceDe=l=>{const f=l.origine==="piece"?parId.get(l.ficheId):null,v=f&&infos?infos[l.ficheId]:null;return v&&!FICHES_CLOSES.includes(f.statut_chantier)?urgenceInfo(v,f.statut_chantier||"A_demonter"):null;};
+  const colonneDe=ficheId=>{const f=parId.get(ficheId);if(!f)return null;const id=f.statut_chantier||"A_demonter",s=STATUTS_CHANTIER.find(x=>x.id===id);return{id,lib:s?s.label:id};};
   return(<div style={{maxWidth:"var(--lp,900px)",margin:"0 auto",padding:"20px 16px"}}>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14,flexWrap:"wrap",gap:10}}>
       <h2 style={{fontSize:20,fontWeight:700,margin:0}}>🔧 Matériel</h2>
       {onDemandeMateriel&&<button onClick={onDemandeMateriel} style={{...S.p1,fontSize:12,padding:"7px 14px",background:"#E8720C"}}>🛒 Faire une demande</button>}
     </div>
     {demandesMat&&demandesMat.disponible===false&&<NoticeTablesMateriel onVerifier={demandesMat.recharger}/>}
-    <VueMateriel pieces={pieces} fiches={fiches} infos={infos} demandes={toutesDemandes} urgenceDe={urgenceDe} onPiece={changerStatutPiece} onDemande={changerDemande} onSupprimerDemande={supprimerDemande}
+    <VueMateriel pieces={pieces} fiches={fiches} infos={infos} demandes={toutesDemandes} urgenceDe={urgenceDe} colonneDe={colonneDe} onPiece={changerStatutPiece} onDemande={changerDemande} onSupprimerDemande={supprimerDemande}
       fournisseurs={<VueDossiers demandes={demandesMat?demandesMat.demandes:[]} pieces={piecesACommander(pieces,fiches,infos)} onPieceStatut={changerStatutPiece} recharger={rechargerDemandes}/>}
       pied={<><PanneauAlerteMail/><PanneauResumeCommercial/></>}/>
   </div>);

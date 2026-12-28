@@ -1,4 +1,4 @@
-import {famille, position, referenceIncomplete, technicienDe, assembler, dossiers, parFamille, ecriture, decisionFicheClose, piecesACommander} from "./materiel";
+import {famille, position, referenceIncomplete, technicienDe, assembler, dossiers, parFamille, ecriture, decisionFicheClose, piecesACommander, aRecevoirLigne, effetReception} from "./materiel";
 
 const piece = (id, designation, reference, statut, fiche_id = "f1", de = "DE0001") => ({id, designation, reference, statut, fiche_id, de, client: "Client " + fiche_id});
 const fiche = (id, statut_chantier = "A_remonter") => ({id, statut_chantier, type_materiel: "Moteur"});
@@ -77,4 +77,19 @@ test("cocher Traité puis annuler", () => {
   expect(ecriture(d, "annuler")).toEqual({statut: "a_commander", date_commande: null});
   expect(["commander", "stock", "nonrenouv"].map((sorte) => decisionFicheClose({sorte, statutFiche: "Termine"}))).toEqual(["pasCommande", "renouvele", "nonRenouvele"]);
   expect(decisionFicheClose({sorte: "stock", statutFiche: "Abandonne"})).toBe("nonRenouveleBureau");
+});
+
+test("« À recevoir » : les pièces des travaux seulement, et ce que la réception fera de la fiche", () => {
+  const fiches = [fiche("f1", "En_commande"), fiche("f2", "Termine")];
+  const d = (id, type) => ({id, type, statut: "commande", designation: "6205", categorie: "Roulements", quantite: 1});
+  const l = assembler([
+    piece(1, "Roulement avant moteur", "6308", "Commande"), piece(2, "Rotor", "", "Deja_commande"), piece(3, "Rotor", "", "Recu"),
+    piece(4, "Rotor", "", "Stock_traite"), piece(5, "Rotor", "", "Commande", "f2"), piece(6, "Joint de corps", "papier", "A_recommander"),
+  ], [d(7, "commander"), d(8, "renouveler")], fiches, {});
+  expect(l.filter(aRecevoirLigne).map((x) => x.id)).toEqual([1, 2, 7]);
+  expect(effetReception("f1", l, "En_commande", {})).toEqual({cause: "reste", reste: 1});
+  const sansReste = l.filter((x) => x.id !== 6);
+  expect(effetReception("f1", sansReste, "En_commande", {})).toEqual({cause: null});
+  expect(effetReception("f1", sansReste, "En_commande", {piece_perron: "Oui"})).toEqual({cause: "perron"});
+  expect(effetReception("f1", sansReste, "A_demonter", {})).toEqual({cause: "colonne"});
 });

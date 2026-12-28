@@ -1,9 +1,9 @@
 import React, {useState, useEffect, useCallback} from "react";
 import {SUPA_URL, H} from "./supabase";
 import {FICHES_CLOSES} from "./suiviPieces";
-import {assembler, dossiers, parFamille, ecriture, decisionFicheClose, attendueLigne, SORTES, CHOIX, DECISIONS} from "./materiel";
+import {assembler, dossiers, parFamille, ecriture, decisionFicheClose, attendueLigne, aRecevoirLigne, effetReception, SORTES, CHOIX, DECISIONS} from "./materiel";
 
-// Onglet Matériel de l'administrateur (demande du 28/12/2026) : Général / À commander / Pris du stock / Ne pas renouveler / Traité,
+// Onglet Matériel de l'administrateur (demande du 28/12/2026) : Général / À commander / À recevoir / Pris du stock / Ne pas renouveler / Traité,
 // un dossier par N° DE, le matériel rangé par famille, une case « Traité » par pièce. Les règles (ce qui est montré) sont dans materiel.js.
 const BLEU = "#1B4F8A";
 const CARTE = {background: "#fff", border: "1px solid #E2E6EA", borderRadius: 12, overflow: "hidden"};
@@ -11,7 +11,7 @@ const BTN = {background: "#22863A", color: "#fff", border: "none", borderRadius:
 const BTN_O = {background: "#fff", color: "#374151", border: "1.5px solid #D1D5DB", borderRadius: 8, padding: "8px 12px", minHeight: 40, fontWeight: 600, fontSize: 13, cursor: "pointer"};
 const MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
 const VIDE = {textAlign: "center", padding: 34, color: "#9CA3AF", background: "#fff", borderRadius: 10, border: "1px dashed #D1D5DB"};
-const ONGLETS = [["general", "Général"], ["commander", "À commander"], ["stock", "Pris du stock"], ["nonrenouv", "Ne pas renouveler"], ["traite", "Traité"], ["fournisseurs", "📁 Fournisseurs"]];
+const ONGLETS = [["general", "Général"], ["commander", "À commander"], ["recevoir", "À recevoir"], ["stock", "Pris du stock"], ["nonrenouv", "Ne pas renouveler"], ["traite", "Traité"], ["fournisseurs", "📁 Fournisseurs"]];
 const ANCIEN = 30 * 86400000;
 const jourMois = (iso) => { const d = new Date(iso); return isNaN(d.getTime()) ? "" : d.toLocaleDateString("fr-FR", {day: "2-digit", month: "2-digit"}); };
 const sans = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -37,7 +37,7 @@ export function useToutesDemandes() {
   return [rows, charger];
 }
 
-export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe, onPiece, onDemande, onSupprimerDemande, fournisseurs, pied}) {
+export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe, colonneDe, onPiece, onDemande, onSupprimerDemande, fournisseurs, pied}) {
   const [onglet, setOnglet] = useState(() => { try { const m = localStorage.getItem("pmv_materiel_vue"); return ONGLETS.some((o) => o[0] === m) ? m : "general"; } catch (e) { return "general"; } });
   const [rech, setRech] = useState("");
   const [ouverts, setOuverts] = useState(() => new Set());
@@ -55,14 +55,16 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
   const masquees = lignes.filter((l) => l.masque);
   const traitees = lignes.filter((l) => l.decision);
   const nonRenouv = lignes.filter((l) => l.sorte === "nonrenouv" && !l.masque);
-  const aRecevoir = traitees.filter((l) => attendueLigne(l) && !FICHES_CLOSES.includes(l.statutFiche));
+  const aRecevoir = traitees.filter(aRecevoirLigne);
+  const finies = traitees.filter((l) => !aRecevoirLigne(l));
+  const stockAttendu = finies.filter((l) => attendueLigne(l) && !FICHES_CLOSES.includes(l.statutFiche));
   const fermees = lignes.filter((l) => l.origine === "piece" && !l.decision && FICHES_CLOSES.includes(l.statutFiche));
-  const nombre = {general: aTraiter.length, commander: aTraiter.filter((l) => l.sorte === "commander").length, stock: aTraiter.filter((l) => l.sorte === "stock").length, nonrenouv: aTraiter.filter((l) => l.sorte === "nonrenouv").length, traite: aRecevoir.length};
+  const nombre = {general: aTraiter.length, commander: aTraiter.filter((l) => l.sorte === "commander").length, recevoir: aRecevoir.length, stock: aTraiter.filter((l) => l.sorte === "stock").length, nonrenouv: aTraiter.filter((l) => l.sorte === "nonrenouv").length, traite: stockAttendu.length};
 
   const recente = (l) => attendueLigne(l) || Date.now() - new Date(l.quand).getTime() < ANCIEN;
   const q = sans(rech).trim();
   const correspond = (l) => !q || [l.de, l.client, l.titre, l.detail, l.famille, l.technicien, l.commentaire].some((x) => sans(x).includes(q));
-  let montrees = onglet === "traite" ? traitees : onglet === "nonrenouv" ? nonRenouv : onglet === "general" ? aTraiter : aTraiter.filter((l) => l.sorte === onglet);
+  let montrees = onglet === "traite" ? finies : onglet === "recevoir" ? aRecevoir : onglet === "nonrenouv" ? nonRenouv : onglet === "general" ? aTraiter : aTraiter.filter((l) => l.sorte === onglet);
   const nbAnciennes = onglet === "traite" && !q ? montrees.filter((l) => !recente(l)).length : 0;
   if (nbAnciennes && !voirAnciennes) montrees = montrees.filter(recente);
   montrees = montrees.filter(correspond);
@@ -95,7 +97,7 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
         <div style={{flex: "1 1 170px", minWidth: 0}}>
           <div style={{overflowWrap: "anywhere"}}><b style={{fontFamily: MONO, fontSize: 15}}>{l.titre}</b>{l.quantite > 1 && <b> × {l.quantite}</b>}{l.detail && <span style={{fontSize: 12, color: "#6B7280"}}> {l.detail}</span>}</div>
           <div style={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px", marginTop: 3, fontSize: 12, color: "#6B7280"}}>
-            {(onglet === "general" || onglet === "traite") && pastille(s.lib, s.coul, s.fond, s.bord)}
+            {(onglet === "general" || (onglet === "traite" && l.sorte !== "commander")) && pastille(s.lib, s.coul, s.fond, s.bord)}
             {l.technicien && <span>👷 {l.technicien}</span>}
             {l.incomplete && pastille("⚠ référence incomplète", "#B42318", "#FFF1F2", "#F4B4BC")}
             {traitee && <span style={{fontWeight: 700, color: "#374151"}}>{DECISIONS[l.decision]} {jourMois(l.quand)}</span>}
@@ -127,8 +129,14 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
     const cle = onglet + ":" + d.cle, ouvert = !!q || ouverts.has(cle) || liste.length === 1;
     const u = d.urgence, forte = u && (u.id === "urgent" || u.id === "rapide");
     const attendues = d.lignes.filter(attendueLigne);
+    // « À recevoir » : où en est la fiche sur le planning, et ce qui l'empêchera de passer « À remonter »
+    const suites = onglet !== "recevoir" ? [] : [...new Set(d.lignes.filter((l) => l.origine === "piece").map((l) => l.ficheId))].map((id) => {
+      const colonne = colonneDe(id);
+      return colonne && {id, lib: colonne.lib, ...effetReception(id, lignes, colonne.id, infos && infos[id])};
+    }).filter(Boolean);
     const compte = onglet === "traite"
       ? [attendues.length ? "📦 " + attendues.length + " à recevoir" : "", pluriel(d.lignes.length, "traitée")].filter(Boolean)
+      : onglet === "recevoir" ? ["📦 " + attendues.length + " à recevoir", ...suites.map((s) => "Planning : " + s.lib)]
       : Object.keys(SORTES).map((k) => { const n = d.lignes.filter((l) => l.sorte === k && !l.decision).length; return n ? n + " " + SORTES[k].lib.toLowerCase() : ""; }).filter(Boolean);
     if (onglet === "nonrenouv") { const n = d.lignes.filter((l) => l.decision).length; if (n) compte.push(pluriel(n, "traitée")); }
     return (<div key={cle} data-dossier={d.cle || "sans"} style={{...CARTE, borderColor: forte ? u.color : "#E2E6EA", borderLeft: "6px solid " + (u ? u.color : "#D1D5DB")}}>
@@ -145,7 +153,12 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
         </span>
       </button>
       {ouvert && <div>
-        {onglet === "traite" && attendues.length > 1 && <div style={{display: "flex", justifyContent: "flex-end", padding: "8px 14px 0"}}>{bouton("✓ Tout reçu (" + attendues.length + ")", BTN, () => agir(attendues.map((l) => ecrire(l, "recu"))))}</div>}
+        {suites.filter((s) => s.cause).map((s) => <div key={s.id} style={{margin: "8px 14px 0", background: "#FFF8E1", border: "1px solid #F3D9A8", borderRadius: 8, padding: "7px 10px", fontSize: 12, color: "#8A4B00"}}>
+          {s.cause === "reste" ? "Encore " + pluriel(s.reste, "pièce") + " à commander sur cette fiche : elle reste « En commande » tant que ce n'est pas réglé."
+            : s.cause === "perron" ? "Pièce chez Perron : la fiche se déplace à la main sur le planning."
+            : "La fiche est dans « " + s.lib + " » : la réception ne la déplace pas (seulement depuis « En commande »)."}
+        </div>)}
+        {(onglet === "traite" || onglet === "recevoir") && attendues.length > 1 && <div style={{display: "flex", justifyContent: "flex-end", padding: "8px 14px 0"}}>{bouton("✓ Tout reçu (" + attendues.length + ")", BTN, () => agir(attendues.map((l) => ecrire(l, "recu"))))}</div>}
         {parFamille(d.lignes).map(([fam, ls]) => (<div key={fam}>
           <div style={{padding: "7px 14px 3px", fontSize: 11, fontWeight: 800, color: "#6B7280", textTransform: "uppercase", letterSpacing: ".05em", borderTop: "1px solid #E2E6EA"}}>{fam}</div>
           {ls.map(ligneUI)}
@@ -155,7 +168,7 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
   }
 
   const comptesMasquees = Object.keys(RAISONS).map((r) => [r, masquees.filter((l) => l.masque === r).length]).filter((x) => x[1]);
-  const avecInfoMasquees = onglet !== "traite" && onglet !== "fournisseurs" && (comptesMasquees.length > 0 || fermees.length > 0);
+  const avecInfoMasquees = onglet !== "traite" && onglet !== "recevoir" && onglet !== "fournisseurs" &&(comptesMasquees.length > 0 || fermees.length > 0);
 
   return (<div>
     <div role="tablist" aria-label="Vue du matériel" style={{display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 8, marginBottom: 12}}>
@@ -165,7 +178,8 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
 
     {onglet === "fournisseurs" ? fournisseurs : <>
       <input type="search" value={rech} onChange={(e) => setRech(e.target.value)} placeholder="🔍 DE, client, référence, technicien…" aria-label="Chercher dans le matériel" style={{width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 8, border: "1.5px solid #D1D5DB", fontSize: 15, marginBottom: 12, fontFamily: "inherit"}}/>
-      {onglet === "traite" && aRecevoir.length > 0 && <p style={{fontSize: 12, color: "#6B7280", margin: "0 0 10px"}}>Touchez « Reçu » quand la pièce arrive. Quand toutes les pièces d'une fiche sont là, elle repasse « À remonter » sur le planning. Décocher « Traité » remet la pièce à traiter.</p>}
+      {onglet === "recevoir" && aRecevoir.length > 0 && <p style={{fontSize: 12, color: "#6B7280", margin: "0 0 10px"}}>Les pièces commandées pour les travaux (pas le stock). Touchez « Reçu » quand elles arrivent : quand tout est là, la fiche passe de « En commande » à « À remonter ». Décocher « Traité » annule la commande.</p>}
+      {onglet === "traite" && stockAttendu.length > 0 && <p style={{fontSize: 12, color: "#6B7280", margin: "0 0 10px"}}>📦 Renouvellements de stock commandés : touchez « Reçu » à l'arrivée. Ils ne déplacent aucune fiche.</p>}
 
       {avecInfoMasquees && <div style={{...CARTE, padding: "8px 14px", marginBottom: 12, fontSize: 13, color: "#4B5563"}}>
         <div style={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8}}>
@@ -186,7 +200,7 @@ export default function VueMateriel({pieces, fiches, infos, demandes, urgenceDe,
       </div>}
 
       {liste.length === 0
-        ? <div style={VIDE}>{q ? "Aucune ligne ne correspond." : onglet === "traite" ? "Rien de traité pour le moment." : "Rien à traiter."}</div>
+        ? <div style={VIDE}>{q ? "Aucune ligne ne correspond." : onglet === "traite" ? "Rien de traité pour le moment." : onglet === "recevoir" ? "Rien à recevoir." : "Rien à traiter."}</div>
         : <div style={{display: "flex", flexDirection: "column", gap: 10}}>{liste.map(dossierUI)}</div>}
       {nbAnciennes > 0 && <button type="button" onClick={() => setVoirAnciennes(!voirAnciennes)} style={{...BTN_O, marginTop: 10}}>{voirAnciennes ? "Masquer" : "Voir"} les plus anciennes ({nbAnciennes})</button>}
       {onglet === "general" && pied && <div style={{marginTop: 18}}>{pied}</div>}
