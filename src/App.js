@@ -2440,23 +2440,25 @@ function PagePlanning({fiches,clients,onOuvrirFiche,onStatutChange:onStatutFiche
     e.preventDefault();e.dataTransfer.dropEffect="move";
     setDragOver(statutId);
   }
+  // Le statut n'est écrit que si la carte change vraiment de colonne : le réécrire à l'identique depuis un écran en retard annulait un changement fait ailleurs.
+  function deposer(id,statutId){
+    const origine=Object.keys(parStatut).find(k=>parStatut[k].some(x=>x.id===id));
+    if(id&&statutId&&origine&&statutId!==origine)onStatutChange(id,statutId);
+  }
   function handleDrop(e,statutId){
     e.preventDefault();
-    if(dragId&&dragId!==statutId){
-      onStatutChange(dragId,statutId);
-    }
+    deposer(dragId,statutId);
     setDragId(null);setDragOver(null);
   }
   function handleDragEnd(){setDragId(null);setDragOver(null);}
 
-  // Touch drag & drop pour tablette
-  function handleTouchStart(e,ficheId){setDragId(ficheId);}
+  // Au doigt (tablette, téléphone) : seule la poignée ⠿ d'une carte la déplace (PoigneeCarte). Toucher la carte ailleurs ou faire défiler ne change rien.
+  function handleTouchStart(ficheId){setDragId(ficheId);}
   function handleTouchEnd(e,ficheId){
     const touch=e.changedTouches[0];
-    const el=document.elementFromPoint(touch.clientX,touch.clientY);
-    const col=el?.closest("[data-statut]");
-    if(col){const newStatut=col.getAttribute("data-statut");if(newStatut&&newStatut!==ficheId)onStatutChange(ficheId,newStatut);}
-    setDragId(null);setDragOver(null);
+    const col=document.elementFromPoint(touch.clientX,touch.clientY)?.closest("[data-statut]");
+    if(col)deposer(ficheId,col.getAttribute("data-statut"));
+    handleDragEnd();
   }
 
   return(<div style={{maxWidth:"var(--lp,1200px)",margin:"0 auto",padding:"20px 16px"}}>
@@ -2486,7 +2488,7 @@ function PagePlanning({fiches,clients,onOuvrirFiche,onStatutChange:onStatutFiche
     {formLibre&&!lecture&&<FormPlanningLibre key={formLibre.id||"nouveau"} init={formLibre} clients={clients} enCours={enregLibre} onEnregistrer={enregistrerLibre} onAnnuler={()=>setFormLibre(null)}/>}
     {rq
       ?<p style={{fontSize:11,color:"#1B4F8A",margin:"0 0 10px",textAlign:"right"}}>🔍 Résultats dans tous les statuts, y compris ceux normalement masqués</p>
-      :<p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 10px",textAlign:"right"}}>💡 Glissez les cartes entre les colonnes pour changer le statut</p>}
+      :<p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 10px",textAlign:"right"}}>💡 Glissez les cartes entre les colonnes pour changer le statut (au doigt : par la poignée ⠿)</p>}
     <div style={{display:"grid",gridTemplateColumns:"repeat("+statuts.length+",1fr)",gap:10,overflowX:"auto"}}>
       {statuts.map(s=>(
         <div key={s.id}
@@ -2501,8 +2503,8 @@ function PagePlanning({fiches,clients,onOuvrirFiche,onStatutChange:onStatutFiche
           </div>
           {(parStatut[s.id]||[]).length===0&&<p style={{fontSize:12,color:"#9CA3AF",textAlign:"center",padding:"16px 0",margin:0}}>Vide</p>}
           {(parStatut[s.id]||[]).map(f=>f.libre
-            ?<CartePlanningLibre key={f.id} e={f} agenda={agenda[f.id]} onProgrammer={(c,x)=>setProgrammer({cible:c,existant:x})} onRetirer={retirerAgenda} onStatutChange={onStatutChange} onDragStart={handleDragStart} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} isDragging={dragId===f.id} onModifier={x=>{setFormLibre(x);window.scrollTo&&window.scrollTo({top:0,behavior:"smooth"});}} onSupprimer={supprimerLibre}/>
-            :<CarteKanban key={f.id} f={f} s={s} urgence={delaisMap[f.id]?urgenceInfo(delaisMap[f.id],f.statut_chantier||"A_demonter"):null} agenda={agenda[f.id]} onProgrammer={(c,x)=>setProgrammer({cible:c,existant:x})} onRetirer={retirerAgenda} onOuvrirFiche={onOuvrirFiche} onAide={voitAideDevis(moiP)?setAide:null} onStatutChange={onStatutChange} onDragStart={handleDragStart} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} isDragging={dragId===f.id}/>)}
+            ?<CartePlanningLibre key={f.id} e={f} agenda={agenda[f.id]} onProgrammer={(c,x)=>setProgrammer({cible:c,existant:x})} onRetirer={retirerAgenda} onStatutChange={onStatutChange} onDragStart={handleDragStart} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} onTouchCancel={handleDragEnd} isDragging={dragId===f.id} onModifier={x=>{setFormLibre(x);window.scrollTo&&window.scrollTo({top:0,behavior:"smooth"});}} onSupprimer={supprimerLibre}/>
+            :<CarteKanban key={f.id} f={f} s={s} urgence={delaisMap[f.id]?urgenceInfo(delaisMap[f.id],f.statut_chantier||"A_demonter"):null} agenda={agenda[f.id]} onProgrammer={(c,x)=>setProgrammer({cible:c,existant:x})} onRetirer={retirerAgenda} onOuvrirFiche={onOuvrirFiche} onAide={voitAideDevis(moiP)?setAide:null} onStatutChange={onStatutChange} onDragStart={handleDragStart} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd} onTouchCancel={handleDragEnd} isDragging={dragId===f.id}/>)}
         </div>
       ))}
     </div>
@@ -2542,18 +2544,28 @@ function FormPlanningLibre({init,clients,onEnregistrer,onAnnuler,enCours}){
   </div>);
 }
 
-function CartePlanningLibre({e,agenda,onProgrammer,onRetirer,onStatutChange,onDragStart,onTouchStart,onTouchEnd,isDragging,onModifier,onSupprimer}){
+// Déplacement d'une carte du Planning. Souris : on tire la carte entière. Doigt : seulement la poignée ⠿ (le glisser par appui long sur la carte est refusé).
+function useGlisserSouris(id,lecture,onDragStart){
+  const pointeur=React.useRef("");
+  return {draggable:!lecture,
+    onPointerDown:ev=>{pointeur.current=ev.pointerType;},
+    onDragStart:ev=>{if(lecture||pointeur.current==="touch"){ev.preventDefault();return;}onDragStart(ev,id);}};
+}
+// Zone tactile élargie sur les marges de l'en-tête de carte (marges négatives : la mise en page ne bouge pas) ; touchAction "none" : la page ne défile pas pendant qu'on tire.
+function PoigneeCarte({lecture,onPrise,onPose,onAnnule}){
+  return <span data-poignee="" onTouchStart={lecture?undefined:onPrise} onTouchEnd={lecture?undefined:onPose} onTouchCancel={lecture?undefined:onAnnule}
+    style={{alignSelf:"stretch",display:"flex",alignItems:"center",margin:"-8px -8px -8px -10px",padding:"8px 8px 8px 10px",fontSize:13,color:"#9CA3AF",cursor:lecture?"default":"grab",touchAction:lecture?"auto":"none",WebkitTouchCallout:"none"}}>⠿</span>;
+}
+function CartePlanningLibre({e,agenda,onProgrammer,onRetirer,onStatutChange,onDragStart,onTouchStart,onTouchEnd,onTouchCancel,isDragging,onModifier,onSupprimer}){
   const [ouvert,setOuvert]=useState(false);
   const [confirmer,setConfirmer]=useState(false);
   const lecture=React.useContext(LectureCtx);
+  const glisser=useGlisserSouris(e.id,lecture,onDragStart);
   return(<div
-    draggable={!lecture}
-    onDragStart={ev=>{if(lecture){ev.preventDefault();return;}onDragStart(ev,e.id);}}
-    onTouchStart={()=>{if(!lecture)onTouchStart(null,e.id);}}
-    onTouchEnd={ev=>{if(!lecture)onTouchEnd(ev,e.id);}}
+    {...glisser}
     style={{background:isDragging?"#EEF4FF":"#F8F9FA",border:"1px dashed "+(isDragging?"#1B4F8A":"#9CA3AF"),borderRadius:8,marginBottom:8,cursor:lecture?"default":"grab",opacity:isDragging?0.6:1,transition:"opacity .15s,border-color .15s",userSelect:"none"}}>
     <div style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",cursor:"pointer"}} onClick={()=>setOuvert(!ouvert)}>
-      <span style={{fontSize:13,color:"#9CA3AF",cursor:lecture?"default":"grab"}}>⠿</span>
+      <PoigneeCarte lecture={lecture} onPrise={()=>onTouchStart(e.id)} onPose={ev=>onTouchEnd(ev,e.id)} onAnnule={onTouchCancel}/>
       <div style={{flex:1,minWidth:0}}>
         <span style={{fontSize:12,fontWeight:700,color:"#1B4F8A"}}>{e.de||"Sans DE"}</span>
         <span style={{fontSize:12,color:"#1A1A2E",marginLeft:6,fontWeight:500}}>{e.client||"—"}</span>
@@ -2611,20 +2623,18 @@ function BlocAgenda({cible,entrees,lecture,onProgrammer,onRetirer}){
     {!lecture&&<button type="button" onClick={()=>onProgrammer(cible,null)} style={{width:"100%",fontSize:12,padding:"7px",borderRadius:6,border:"1px solid #1B4F8A",background:"#fff",color:"#1B4F8A",cursor:"pointer",fontWeight:700,minHeight:36}}>📅 Programmer dans l'agenda</button>}
   </div>);
 }
-function CarteKanban({f,s,urgence,agenda,onProgrammer,onRetirer,onOuvrirFiche,onAide,onStatutChange,onDragStart,onTouchStart,onTouchEnd,isDragging}){
+function CarteKanban({f,s,urgence,agenda,onProgrammer,onRetirer,onOuvrirFiche,onAide,onStatutChange,onDragStart,onTouchStart,onTouchEnd,onTouchCancel,isDragging}){
   const [ouvert,setOuvert]=useState(false);
   const lecture=React.useContext(LectureCtx);
+  const glisser=useGlisserSouris(f.id,lecture,onDragStart);
   return(<div
-    draggable={!lecture}
-    onDragStart={e=>{if(lecture){e.preventDefault();return;}onDragStart(e,f.id);}}
-    onTouchStart={()=>{if(!lecture)onTouchStart(null,f.id);}}
-    onTouchEnd={e=>{if(!lecture)onTouchEnd(e,f.id);}}
+    {...glisser}
     style={{background:isDragging?"#EEF4FF":"#F8F9FA",border:"1px solid "+(isDragging?"#1B4F8A":"#E2E6EA"),borderRadius:8,marginBottom:8,cursor:"grab",opacity:isDragging?0.6:1,transition:"opacity .15s,border-color .15s",userSelect:"none"}}>
     {urgence&&<div style={{height:4,borderRadius:"8px 8px 0 0",background:urgence.color}}/>}
     {/* « 🔒 nom » sur toute la largeur de la carte : un long nom passe à la ligne au lieu d'élargir la colonne */}
     <div style={{width:0,minWidth:"100%",boxSizing:"border-box",padding:"0 6px"}} onClick={()=>setOuvert(!ouvert)}><BadgeVerrou id={f.id} style={{display:"block",maxWidth:"100%",boxSizing:"border-box",textAlign:"center",whiteSpace:"normal",overflowWrap:"break-word",borderRadius:8,padding:"2px 4px",marginTop:6,marginRight:0}}/></div>
     <div style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",cursor:"pointer"}} onClick={()=>setOuvert(!ouvert)}>
-      <span style={{fontSize:13,color:"#9CA3AF",cursor:"grab"}}>⠿</span>
+      <PoigneeCarte lecture={lecture} onPrise={()=>onTouchStart(f.id)} onPose={ev=>onTouchEnd(ev,f.id)} onAnnule={onTouchCancel}/>
       <div style={{flex:1,minWidth:0}}>
         <span style={{fontSize:12,fontWeight:700,color:"#1B4F8A"}}>{f.de}</span>
         <span style={{fontSize:12,color:"#1A1A2E",marginLeft:6,fontWeight:500}}>{f.client||"—"}</span>
@@ -2642,8 +2652,7 @@ function CarteKanban({f,s,urgence,agenda,onProgrammer,onRetirer,onOuvrirFiche,on
         {STATUTS_CHANTIER.map(st=><option key={st.id} value={st.id}>{st.label}</option>)}
       </select>
       <button onClick={()=>onOuvrirFiche(f)} style={{width:"100%",fontSize:11,padding:"5px",borderRadius:6,border:"1px solid #1B4F8A",background:"#EEF4FF",color:"#1B4F8A",cursor:"pointer",fontWeight:600}}>{lecture?"👁 Voir l'aperçu":"📂 Ouvrir la fiche"}</button>
-      {/* au doigt, ce bouton ne doit pas aussi compter comme un « dépôt » de la carte */}
-      {onAide&&<button type="button" onClick={()=>onAide(f)} onTouchStart={e=>e.stopPropagation()} onTouchEnd={e=>e.stopPropagation()} style={{width:"100%",fontSize:11,padding:"5px",borderRadius:6,border:"1px solid #E8720C",background:"#FFF8E1",color:"#8A4B00",cursor:"pointer",fontWeight:700,marginTop:6,minHeight:36}}>🧾 Aide au devis</button>}
+      {onAide&&<button type="button" onClick={()=>onAide(f)} style={{width:"100%",fontSize:11,padding:"5px",borderRadius:6,border:"1px solid #E8720C",background:"#FFF8E1",color:"#8A4B00",cursor:"pointer",fontWeight:700,marginTop:6,minHeight:36}}>🧾 Aide au devis</button>}
     </div>}
   </div>);
 }
