@@ -5,8 +5,8 @@
 // Voir configRapports.js (stockage) et rapportPerso.js (application au rapport).
 import React, {useState, useEffect, useRef} from "react";
 import {configRapportsActuelle, surChangementConfigRapports, publierConfigRapports, lireHistoriqueRapports, configDuType} from "./configRapports";
-import {TYPES_RAPPORT, TYPES_BLOC, STYLES, OPERATEURS, TAILLES_PHOTO, typeGenerique, blocsDepuisAjout, jetonsDe} from "./rapportPerso";
-import {ANCRES_MOTEUR, ANCRES_GENERIQUE, ANCRES_POMPE} from "./rapportModele";
+import {TYPES_RAPPORT, TYPES_BLOC, STYLES, OPERATEURS, TAILLES_PHOTO, blocsDepuisAjout, jetonsDe} from "./rapportPerso";
+import {ANCRES_MOTEUR, ANCRES_VENTILATEUR, ANCRES_POMPE} from "./rapportModele";
 import {ANCRES_CHEMINEE, CHAMPS_FORMULAIRE_CHEMINEE, valeursDepartRapportCheminee} from "./rapportCheminee";
 import {genererHtmlEdition} from "./apercuEdition";
 import {db} from "./supabase";
@@ -24,7 +24,7 @@ const nouvelId=()=>"b_"+Date.now().toString(36)+Math.random().toString(36).slice
 const INTERNE=/recommander|observation|^obs_|_obs$|commentaire|interne|justif|__just/i;
 const PREFIXE_RAPPORT_CHEMINEE="rapportch_";
 
-export const ancresDuType=type=>(type===TYPE_CHEMINEE?ANCRES_CHEMINEE:type==="Pompe"?ANCRES_POMPE:typeGenerique(type)?ANCRES_GENERIQUE:ANCRES_MOTEUR).map(a=>({kind:a.niveau===1?"h1":"h2",...a}));
+export const ancresDuType=type=>(type===TYPE_CHEMINEE?ANCRES_CHEMINEE:type==="Pompe"?ANCRES_POMPE:type==="Ventilateur"?ANCRES_VENTILATEUR:ANCRES_MOTEUR).map(a=>({kind:a.niveau===1?"h1":"h2",...a}));
 const libType=t=>t==="identite"?"Ligne d'identification":(TYPES_BLOC.find(x=>x[0]===t)||[t,t])[1];
 const estCorps=a=>a.kind!=="ligne"&&a.kind!=="page";
 const champsFormulairePour=type=>type===TYPE_CHEMINEE?CHAMPS_FORMULAIRE_CHEMINEE:[];
@@ -171,7 +171,6 @@ export default function EditeurRapports({nom,champsDe,categories,fiches,apercu,p
       <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
         {TYPES_RAPPORT.map(([t,l])=><button key={t} type="button" onClick={()=>setType(t)} style={pastille(t===type)}>{l}</button>)}
       </div>
-      {typeGenerique(type)&&<p style={{fontSize:12,color:"#8A4B00",background:"#FFF8E1",border:"1px solid #E8720C",borderRadius:6,padding:"6px 10px",margin:"10px 0 0"}}>Ce rapport n'existait pas encore : la couverture, l'identification du chantier et la conclusion (signatures, matériel de contrôle) sont automatiques ; <b>tout le contenu est à composer ici</b>.</p>}
       <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginTop:12}}>
         <label style={{...LBL,margin:0}}>Fiche d'essai</label>
         <select value={ficheId} onChange={e=>setFicheId(e.target.value)} style={{...INP,width:"auto",minWidth:200,maxWidth:"100%"}}>

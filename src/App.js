@@ -27,7 +27,7 @@ import VueDossiers from "./Dossiers";
 import {useAlertesDossiers, phraseAvant as phraseAvantCommande} from "./dossiersCommandes";
 import {PanneauResumeCommercial, verifierResumeCommercial} from "./ResumeCommercial";
 import {LectureCtx, PersonneCtx, EcranCode, EcranChargement, EcranQui, EcranPremierDemarrage, EcranConnexionAppareil, MenuPersonne, PageAcces, PROFILS, lirePersonnes, ecrirePersonnes, nomComplet, nomCourt, CLE_SESSION, CLE_DERNIERE, CLE_PIN} from "./Acces";
-import {departAtelierDefaut, materielControleDefaut, MATERIEL_CONTROLE_DEFAUT, naturePompe,descriptifPompeDefaut, estPompeDip, garnitureAbsente, DIP_DESCRIPTIF_DEFAUT, DIP_POMPE_TEXTE_DEFAUT, dipConclusionDefaut} from "./rapportModele";
+import {departAtelierDefaut, materielControleDefaut, MATERIEL_CONTROLE_DEFAUT, naturePompe,descriptifPompeDefaut, estPompeDip, garnitureAbsente, DIP_DESCRIPTIF_DEFAUT, DIP_POMPE_TEXTE_DEFAUT, dipConclusionDefaut, capturesFiche, reglagesAdxFiche, estVentilateurSeul, descriptifVentilateurDefaut, travauxVentilateurDefaut} from "./rapportModele";
 import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerPhotosDeFiche, ConfirmerSuppressionPhoto, avecSouris, SourcesPhoto, Visionneuse} from "./Photos";
 import {COULEUR_CHANTIER, ListeChantier, CaseEntretienAtelier, normaliserDE, htmlChantier, STATUTS_MATERIEL, lireMateriel, PhotosDeLaFiche} from "./Chantier";
 import {CHAMPS_CHEMINEE, ETAPES_CHEMINEE} from "./Cheminee";
@@ -2955,7 +2955,17 @@ function PageChoix({onChoisir,onRetour}){
 
 // ─── RAPPORT CLIENT (moteur) ────────────────────────────────────────────
 const VERDICT_OPTIONS=["Conforme","Non conforme","Autre"];
-const RAPPORT_TEXT_KEYS=["nature_rapport","remarque_releve","pression_attendue","commentaire_pression","conclusion_pompe","preconisation","bouchon_stockage","verifie_par","mois_annee","adresse_chantier","contact","bordereau","commande_achat","date_depart","materiel_controle","descriptif_travaux","commentaire_vibration_avant","commentaire_roulements","commentaire_demontage","ensemble_libre","commentaire_apres","certifie_par","realise_par","date","adx_captures","sections","termine","termine_le","dip_pompe_texte","dip_conclusion"];
+const RAPPORT_TEXT_KEYS=["nature_rapport","remarque_releve","pression_attendue","commentaire_pression","conclusion_pompe","preconisation","bouchon_stockage","verifie_par","mois_annee","adresse_chantier","contact","bordereau","commande_achat","date_depart","materiel_controle","descriptif_travaux","commentaire_vibration_avant","commentaire_roulements","commentaire_demontage","ensemble_libre","commentaire_apres","certifie_par","realise_par","date","adx_captures","adx_fiche","sections","termine","termine_le","dip_pompe_texte","dip_conclusion","travaux_rapport","conclusion_ventilateur"];
+// ventilateur : textes préremplis depuis la fiche ; vidés à la main, ils sont enregistrés vides (sinon l'ancien texte reviendrait à la prochaine ouverture)
+const RAPPORT_SECTIONS_VENTILATEUR=[
+  {key:"iso",label:"Tableau de la norme ISO des vibrations"},
+  {key:"releve",label:"Relevé d'information (ventilateur et moteur)"},
+  {key:"electrique",label:"Informations électriques du moteur (isolements, captures d'appareil)"},
+  {key:"avant",label:"Essai en rotation à l'arrivée"},
+  {key:"mecanique",label:"Démontage et partie mécanique"},
+  {key:"apres",label:"Relevé après entretien"},
+  {key:"conclusion",label:"Conclusion et signatures"},
+];
 // pompe (hors DIP) : mêmes sections, intitulés adaptés (rapportModele.js : construireRapportPompe)
 const RAPPORT_SECTIONS_POMPE=[
   {key:"electrique",label:"Informations électriques (isolements, captures d'appareil)"},
@@ -2973,7 +2983,7 @@ const RAPPORT_SECTIONS=[
   {key:"apres",label:"Essai mécanique + relevé après entretien"},
   {key:"conclusion",label:"Conclusion et signatures"},
 ];
-const RAPPORT_VERDICT_KEYS=["verdict_hydraulique","verdict_cq","verdict_arbre_av","verdict_flasque_av","verdict_arbre_ar","verdict_flasque_ar","verdict_bobinage","verdict_masse","verdict_meca","verdict_elec"];
+const RAPPORT_VERDICT_KEYS=["verdict_ventilation","verdict_arbre_v","verdict_hydraulique","verdict_cq","verdict_arbre_av","verdict_flasque_av","verdict_arbre_ar","verdict_flasque_ar","verdict_bobinage","verdict_masse","verdict_meca","verdict_elec"];
 const RAPPORT_PHOTO_SLOTS=[
   {key:"plaque_moteur",categorie:"Plaque moteur",label:"Plaque moteur (à l'arrivée)"},
   {key:"vue_ensemble",categorie:"Vue d'ensemble",label:"Moteur (vue d'ensemble à l'arrivée)"},
@@ -3002,12 +3012,27 @@ const RAPPORT_PHOTO_SLOTS=[
   {key:"pompe_dem2",categorie:"Divers",rang:1,label:"Après démontage n°2",pompe:true,manuelDabord:true},
   {key:"pompe_dem3",categorie:"Divers",rang:2,label:"Après démontage n°3",pompe:true,manuelDabord:true},
   {key:"pompe_dem4",categorie:"Divers",rang:3,label:"Après démontage n°4",pompe:true,manuelDabord:true},
+  // rapport d'un ventilateur (construireRapportVentilateur) ; la plaque moteur, le chignon et les captures SKF du moteur reprennent les cases ci-dessus
+  {key:"vent_vue",categorie:"Vue d'ensemble",label:"Page de garde : le ventilateur (vue d'ensemble)",vent:true,manuelDabord:true},
+  {key:"vent_plaque",categorie:"Plaque ventilation",autres:["Plaque ventilateur"],label:"Plaque du ventilateur",vent:true},
+  {key:"vent_skf_av",categorie:null,label:"Vibration du ventilateur à l'arrivée — côté entraînement",vent:true},
+  {key:"vent_skf_ar",categorie:null,label:"Vibration du ventilateur à l'arrivée — côté opposé",vent:true},
+  {key:"vent_roul_av",categorie:"Roulement avant",label:"Roulement moteur côté commande",vent:true},
+  {key:"vent_roul_ar",categorie:"Roulement arrière",label:"Roulement moteur côté opposé",vent:true},
+  {key:"vent_dem1",categorie:"Divers",rang:0,label:"Après démontage n°1",vent:true,manuelDabord:true},
+  {key:"vent_dem2",categorie:"Divers",rang:1,label:"Après démontage n°2",vent:true,manuelDabord:true},
+  {key:"vent_dem3",categorie:"Divers",rang:2,label:"Après démontage n°3",vent:true,manuelDabord:true},
+  {key:"vent_dem4",categorie:"Divers",rang:3,label:"Après démontage n°4",vent:true,manuelDabord:true},
+  {key:"vent_fini",categorie:"Matériel fini",label:"Matériel fini",vent:true,manuelDabord:true},
 ];
+// photos du formulaire d'un ventilateur, dans l'ordre du rapport ; celles du moteur disparaissent pour un « Ventilateur seul »
+const PHOTOS_VENTILATEUR=["vent_vue","vent_plaque","plaque_moteur","vent_skf_av","vent_skf_ar","skf_av_dem","skf_ar_dem","vent_dem1","vent_dem2","vent_dem3","vent_dem4","stator_av","stator_ar","vent_roul_av","vent_roul_ar","skf_av_rem","skf_ar_rem","vent_fini"];
+const PHOTOS_MOTEUR_VENTILATEUR=["plaque_moteur","skf_av_dem","skf_ar_dem","stator_av","stator_ar","vent_roul_av","vent_roul_ar","skf_av_rem","skf_ar_rem"];
 // photo d'une case du rapport : celle de la fiche (catégorie) ou celle ajoutée à la main ; cases DIP : la photo ajoutée à la main d'abord
 function photoDuSlot(s,photosFiche,data){
   const manuel=data["photo_"+s.key+"_url"]||null;
   let auto=null;
-  if(s.categorie){const l=(photosFiche||[]).filter(p=>p.categorie_nom===s.categorie);auto=s.rang==="dernier"?(l.length>1?l[l.length-1]:null):(typeof s.rang==="number"?(l[s.rang]||null):(l[0]||null));}
+  if(s.categorie){const l=(photosFiche||[]).filter(p=>p.categorie_nom===s.categorie||(s.autres||[]).includes(p.categorie_nom));auto=s.rang==="dernier"?(l.length>1?l[l.length-1]:null):(typeof s.rang==="number"?(l[s.rang]||null):(l[0]||null));}
   return s.manuelDabord?(manuel||(auto?auto.url:null)):(auto?auto.url:manuel);
 }
 
@@ -3128,6 +3153,8 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
   const [exportingWord,setExportingWord]=useState(false);
   const [modeleOk,setModeleOk]=useState(false);
   const [noteStatut,setNoteStatut]=useState("");
+  // réponses déjà enregistrées ou retouchées : vidées, elles sont écrites vides (sinon l'ancien texte revenait à la réouverture)
+  const clesSuiviesRef=useRef(new Set());
 
   useEffect(()=>{
     if(!ficheId){setLoading(false);return;}
@@ -3146,6 +3173,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       RAPPORT_TEXT_KEYS.forEach(k=>{if(vv["rapport_"+k]!==undefined)d[k]=vv["rapport_"+k];});
       RAPPORT_VERDICT_KEYS.forEach(k=>{if(vv["rapport_"+k]!==undefined)d[k]=vv["rapport_"+k];});
       RAPPORT_PHOTO_SLOTS.forEach(s=>{const k="photo_"+s.key+"_url";if(vv["rapport_"+k]!==undefined)d[k]=vv["rapport_"+k];});
+      clesSuiviesRef.current=new Set(Object.keys(d));
       // textes habituels proposés (visibles et modifiables dans le formulaire avant l'export)
       if(d.commentaire_apres===undefined)d.commentaire_apres=departAtelierDefaut(vv);
       if(d.materiel_controle===undefined)d.materiel_controle=materielControleDefaut((params&&params.rapport_materiel_controle)||MATERIEL_CONTROLE_DEFAUT,vv);
@@ -3156,10 +3184,12 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
 
   const cheminBase=cheminFiche(v).chemin;
 
-  function upd(k,val){setData(p=>({...p,[k]:val}));}
+  function upd(k,val){clesSuiviesRef.current.add(k);setData(p=>({...p,[k]:val}));}
 
   function captures(){try{const a=JSON.parse(data.adx_captures||"[]");return Array.isArray(a)?a:[];}catch(e){return [];}}
   function setCaptures(arr){upd("adx_captures",JSON.stringify(arr));}
+  const adxFiche=capturesFiche(data,photos); // captures ADX prises sur la fiche : reprises d'office
+  function majAdxFiche(cle,patch){const r=reglagesAdxFiche(data);upd("adx_fiche",JSON.stringify({...r,[cle]:{...r[cle],...patch}}));}
 
   function sectionsState(){try{const s=JSON.parse(data.sections||"{}");return s;}catch(e){return {};}}
   function sectionActive(key){const s=sectionsState();return s[key]!==false;}
@@ -3172,6 +3202,30 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
   const dip=typeMateriel==="Pompe"&&estPompeDip(v); // pompe DIP : rapport de travaux (relevés photo + conclusion), voir rapportModele.js
   const pompeAutre=typeMateriel==="Pompe"&&!dip; // autre pompe : rapport de travaux (entretien) ou d'expertise (diagnostic), un seul modèle (construireRapportPompe)
   const nature=naturePompe(data);
+  const vent=typeMateriel==="Ventilateur";
+  const ventSeul=vent&&estVentilateurSeul(v);
+  // textes proposés d'après la fiche du ventilateur (seulement s'il y a quelque chose à proposer ; ce qui est déjà écrit n'est jamais remplacé)
+  useEffect(()=>{
+    if(!vent||loading)return;
+    setData(d=>{
+      const nat=naturePompe(d);
+      const proposes={descriptif_travaux:descriptifVentilateurDefaut(nat,v),travaux_rapport:travauxVentilateurDefaut(nat,v),
+        remarque_releve:String(v.description_libre||"").trim(),commentaire_vibration_avant:v.essai_vide_avant_v==="Non"?String(v.essai_vide_avant_v_pourquoi||"").trim():""};
+      const manquants=Object.keys(proposes).filter(k=>d[k]===undefined&&proposes[k]);
+      if(!manquants.length)return d;
+      const n={...d};manquants.forEach(k=>{n[k]=proposes[k];});return n;
+    });
+  },[vent,loading]);
+  // ventilateur : en changeant de nature, un texte proposé et non retouché suit la nouvelle nature
+  function changerNatureVentilateur(val){
+    setData(d=>{
+      const n={...d,nature_rapport:val},avant=naturePompe(d),apres=val==="expertise"?"expertise":"entretien";
+      [["descriptif_travaux",descriptifVentilateurDefaut],["travaux_rapport",travauxVentilateurDefaut]].forEach(([k,defaut])=>{
+        if(d[k]===undefined||String(d[k]).trim()===defaut(avant,v))n[k]=defaut(apres,v);
+      });
+      return n;
+    });
+  }
   // texte de départ du descriptif (une seule fois : ce qui est déjà écrit n'est jamais remplacé) et choix de la nature
   useEffect(()=>{
     if(!pompeAutre||loading)return;
@@ -3216,7 +3270,8 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
     try{
       const arr=captures();
       const ext=file.name.split(".").pop()||"jpg";
-      const path=(cheminBase||"photos")+"/rapport_adx_"+(arr.length+1)+"."+ext;
+      // Nom unique : avec un numéro d'ordre, retirer une capture puis en ajouter une autre écrasait l'image d'une capture gardée
+      const path=(cheminBase||"photos")+"/rapport_adx_"+Date.now()+"."+ext;
       await db.uploadPhoto(path,file);
       setCaptures([...arr,{url:db.photoUrl(path),caption:""}]);
     }catch(e){alert("Erreur upload : "+e.message);}
@@ -3225,12 +3280,16 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
   function majCaption(i,texte){const arr=captures();arr[i]={...arr[i],caption:texte};setCaptures(arr);}
   function supprimerCapture(i){setCaptures(captures().filter((_,j)=>j!==i));}
 
+  const aEnregistrer=(d,k)=>d[k]!==undefined&&(d[k]!==""||clesSuiviesRef.current.has(k));
+  const noterEcrites=rows=>rows.forEach(r=>clesSuiviesRef.current.add(r.champ_id.slice("rapport_".length)));
+
   async function enregistrer(){
     if(!ficheId)return;
     setSaving(true);
     try{
-      const rows=Object.keys(data).filter(k=>data[k]!==undefined&&data[k]!=="").map(k=>({fiche_id:ficheId,champ_id:"rapport_"+k,valeur:String(data[k])}));
+      const rows=Object.keys(data).filter(k=>aEnregistrer(data,k)).map(k=>({fiche_id:ficheId,champ_id:"rapport_"+k,valeur:String(data[k])}));
       if(rows.length>0)await db.upsert("fiche_valeurs",rows,"fiche_id,champ_id");
+      noterEcrites(rows);
       setSaved(true);setTimeout(()=>setSaved(false),3000);
     }catch(e){alert("Erreur enregistrement : "+e.message);}
     setSaving(false);
@@ -3243,8 +3302,9 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
     try{
       const d2={...data};
       if(oui){d2.termine="Oui";d2.termine_le=dateIso(new Date());}else{delete d2.termine;delete d2.termine_le;}
-      const rows=Object.keys(d2).filter(k=>d2[k]!==undefined&&d2[k]!=="").map(k=>({fiche_id:ficheId,champ_id:"rapport_"+k,valeur:String(d2[k])}));
+      const rows=Object.keys(d2).filter(k=>aEnregistrer(d2,k)).map(k=>({fiche_id:ficheId,champ_id:"rapport_"+k,valeur:String(d2[k])}));
       if(rows.length>0)await db.upsert("fiche_valeurs",rows,"fiche_id,champ_id");
+      noterEcrites(rows);
       if(!oui)await db.del("fiche_valeurs","?fiche_id=eq."+ficheId+"&champ_id=in.(rapport_termine,rapport_termine_le)");
       setData(d2);
       if(oui&&statutChantier==="Rapport_a_faire"&&onStatutChange){await onStatutChange(ficheId,"Termine");setNoteStatut("La fiche est passée de « Rapport à faire » à « Terminé » dans le Planning.");}
@@ -3270,11 +3330,40 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
     catch(e){alert("Erreur : "+e.message);}
   }
 
-  const photosAuto=RAPPORT_PHOTO_SLOTS.filter(s=>s.categorie&&!s.dip&&!s.pompe);
+  const photosAuto=RAPPORT_PHOTO_SLOTS.filter(s=>s.categorie&&!s.dip&&!s.pompe&&!s.vent);
   const photoApres=RAPPORT_PHOTO_SLOTS.find(s=>s.key==="apres");
   const techsList=techs||[];
 
   if(loading)return <div style={{textAlign:"center",padding:60,color:"#9CA3AF"}}>Chargement…</div>;
+
+  // captures d'appareil (moteur, pompe, ventilateur avec moteur)
+  const carteCaptures=(
+    <div style={S.card}>
+      <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Rapport électrique — captures d'appareil (ADX, RLC, Hipot, Surge…)</p>
+      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 12px"}}>Les captures ADX de la fiche (« Mesure ADX ») sont reprises d'office. Ajoutez-en d'autres si nécessaire, avec un court commentaire pour chacune.</p>
+      {adxFiche.filter(c=>!c.masque).map(c=>(
+        <div key={c.cle} style={{display:"flex",flexWrap:"wrap",gap:10,alignItems:"center",marginBottom:8,padding:"6px 8px",background:"#EEF4FF",borderRadius:8}}>
+          <div style={{textAlign:"center"}}>
+            <img src={c.url} alt="capture ADX de la fiche" style={{width:70,height:52,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer",display:"block"}} onClick={()=>window.open(c.url,"_blank")}/>
+            <span style={{fontSize:10,color:"#6B7280"}}>de la fiche</span>
+          </div>
+          <div style={{display:"flex",gap:10,alignItems:"center",flex:"1 1 180px",minWidth:0}}>
+            <input type="text" value={c.caption} onChange={e=>majAdxFiche(c.cle,{caption:e.target.value})} placeholder="Commentaire (optionnel)..." style={{...S.inp,flex:1,minWidth:0}}/>
+            <button type="button" title="Retirer du rapport (la photo reste sur la fiche)" onClick={()=>majAdxFiche(c.cle,{masque:true})} style={{background:"#FFF5F5",border:"1px solid #D73A49",borderRadius:6,color:"#D73A49",padding:"6px 10px",cursor:"pointer"}}>✕</button>
+          </div>
+        </div>
+      ))}
+      {adxFiche.some(c=>c.masque)&&<button type="button" style={{...S.p2,fontSize:12,padding:"6px 12px",marginBottom:8}} onClick={()=>upd("adx_fiche",JSON.stringify(Object.fromEntries(Object.entries(reglagesAdxFiche(data)).map(([k,r])=>[k,{...r,masque:false}]))))}>↩ Remettre les captures de la fiche retirées ({adxFiche.filter(c=>c.masque).length})</button>}
+      {captures().map((c,i)=>(
+        <div key={i} style={{display:"flex",gap:10,alignItems:"center",marginBottom:8,padding:"6px 8px",background:"#F8F9FA",borderRadius:8}}>
+          <img src={c.url} alt="capture" style={{width:70,height:52,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer"}} onClick={()=>window.open(c.url,"_blank")}/>
+          <input type="text" value={c.caption||""} onChange={e=>majCaption(i,e.target.value)} placeholder="Commentaire (optionnel)..." style={{...S.inp,flex:1}}/>
+          <button onClick={()=>supprimerCapture(i)} style={{background:"#FFF5F5",border:"1px solid #D73A49",borderRadius:6,color:"#D73A49",padding:"6px 10px",cursor:"pointer"}}>✕</button>
+        </div>
+      ))}
+      {ficheId?<SourcesPhoto multiple={false} occupe={uploading==="capture"} onFichiers={fs=>ajouterCapture(fs[0])} styleBouton={S.p2}/>:<span style={{fontSize:11,color:"#9CA3AF"}}>Enregistrez d'abord la fiche pour ajouter une capture.</span>}
+    </div>
+  );
 
   return(<div style={{maxWidth:"var(--lp,820px)",margin:"0 auto",padding:"20px 16px"}}>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16,flexWrap:"wrap",gap:10}}>
@@ -3303,11 +3392,19 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       </select>
       <p style={{fontSize:11,color:"#9CA3AF",margin:"8px 0 0"}}>Entretien : conclusion « conforme », certifié conforme par… et vérifié par… Expertise : constat, causes et préconisation, sans certification. Tout est repris de la fiche ; complétez ici ce qu'elle ne contient pas, supprimez ce qui ne sert pas (sections décochées, textes vidés).</p>
     </div>}
-    {generique&&!dip&&!pompeAutre&&<div style={{...S.card,border:"1.5px solid #1B4F8A"}}><p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Rapport {typeMateriel}</p><p style={{fontSize:11,color:"#6B7280",margin:0}}>Le contenu de ce rapport (titres, textes avec les cases de la fiche, photos) se compose dans la page Maintenance → Rapports. Ici : coordonnées du chantier, signatures et matériel de contrôle, puis aperçu ou export Word.</p></div>}
-    {(!generique||pompeAutre)&&<div style={{...S.card,border:"1.5px solid #1B4F8A"}}>
+    {vent&&<div style={{...S.card,border:"1.5px solid #1B4F8A"}}>
+      <label style={S.lbl}>Nature du rapport *</label>
+      <select value={data.nature_rapport||""} onChange={e=>changerNatureVentilateur(e.target.value)} style={{...S.sel,maxWidth:420}} aria-label="Nature du rapport">
+        <option value="">— Choisir (par défaut : entretien)</option>
+        <option value="entretien">Rapport de travaux (entretien réalisé)</option>
+        <option value="expertise">Rapport d'expertise (diagnostic, sans travaux)</option>
+      </select>
+      <p style={{fontSize:11,color:"#9CA3AF",margin:"8px 0 0"}}>Tout est repris de la fiche{ventSeul?" (ventilateur seul : aucune partie moteur)":""} ; complétez ici ce qu'elle ne contient pas, supprimez ce qui ne sert pas (sections décochées, textes vidés).</p>
+    </div>}
+    {(!generique||pompeAutre||vent)&&<div style={{...S.card,border:"1.5px solid #1B4F8A"}}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Sections à inclure dans ce rapport</p>
-      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 12px"}}>Informations chantier, sommaire et norme ISO sont toujours inclus. Décochez ce qui ne s'applique pas à cette intervention.</p>
-      {(pompeAutre?(estSansMoteur(v)?sectionsPompeSeule(RAPPORT_SECTIONS_POMPE):RAPPORT_SECTIONS_POMPE):RAPPORT_SECTIONS).map(s=>(
+      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 12px"}}>{vent?"Informations chantier et sommaire sont toujours inclus.":"Informations chantier, sommaire et norme ISO sont toujours inclus."} Décochez ce qui ne s'applique pas à cette intervention.</p>
+      {(vent?RAPPORT_SECTIONS_VENTILATEUR.filter(x=>!(ventSeul&&x.key==="electrique")):pompeAutre?(estSansMoteur(v)?sectionsPompeSeule(RAPPORT_SECTIONS_POMPE):RAPPORT_SECTIONS_POMPE):RAPPORT_SECTIONS).map(s=>(
         <label key={s.key} style={{display:"flex",alignItems:"center",gap:8,fontSize:13,marginBottom:6,cursor:"pointer"}}>
           <input type="checkbox" checked={sectionActive(s.key)} onChange={()=>toggleSection(s.key)}/>
           {s.label}
@@ -3320,17 +3417,17 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       <div style={{marginBottom:10}}><label style={S.lbl}>Mois/année (page de garde)</label><input type="text" value={data.mois_annee||""} onChange={e=>upd("mois_annee",e.target.value)} placeholder="MM/AAAA" style={S.inp}/></div>
       <div style={{marginBottom:10}}><label style={S.lbl}>Adresse du chantier</label><input type="text" value={data.adresse_chantier||""} onChange={e=>upd("adresse_chantier",e.target.value)} style={S.inp}/></div>
       <div style={{marginBottom:10}}><label style={S.lbl}>Contact sur place</label><input type="text" value={data.contact||""} onChange={e=>upd("contact",e.target.value)} style={S.inp}/></div>
-      <div style={{marginBottom:10}}><label style={S.lbl}>{pompeAutre?"N° de commande client":"N° / date commande achat"}</label><input type="text" value={data.commande_achat||""} onChange={e=>upd("commande_achat",e.target.value)} placeholder="Ex : 5249029 / 12.06.2026" style={S.inp}/></div>
+      <div style={{marginBottom:10}}><label style={S.lbl}>{pompeAutre||vent?"N° de commande client":"N° / date commande achat"}</label><input type="text" value={data.commande_achat||""} onChange={e=>upd("commande_achat",e.target.value)} placeholder="Ex : 5249029 / 12.06.2026" style={S.inp}/></div>
       <div style={{marginBottom:10}}><label style={S.lbl}>Bordereau d'expédition</label><input type="text" value={data.bordereau||""} onChange={e=>upd("bordereau",e.target.value)} style={S.inp}/></div>
-      <div style={{marginBottom:10}}><label style={S.lbl}>{pompeAutre?(nature==="expertise"?"Date d'intervention":"Date de mise à disposition en agence"):"Départ de nos ateliers (date)"}</label><input type="date" value={data.date_depart||""} onChange={e=>upd("date_depart",e.target.value)} style={{...S.inp,maxWidth:200}}/></div>
+      <div style={{marginBottom:10}}><label style={S.lbl}>{pompeAutre||vent?(nature==="expertise"?"Date d'intervention":"Date de mise à disposition en agence"):"Départ de nos ateliers (date)"}</label><input type="date" value={data.date_depart||""} onChange={e=>upd("date_depart",e.target.value)} style={{...S.inp,maxWidth:200}}/></div>
       <div style={{marginBottom:0}}><label style={S.lbl}>Descriptif des travaux réalisés</label><textarea value={data.descriptif_travaux||""} onChange={e=>upd("descriptif_travaux",e.target.value)} style={{...S.inp,minHeight:60,resize:"vertical",fontFamily:"inherit"}}/></div>
     </div>
 
-    {pompeAutre&&<div style={S.card}>
+    {(pompeAutre||vent)&&<div style={S.card}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Relevé d'information</p>
-      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 10px"}}>{estSansMoteur(v)?"La pompe (marque, type, n° de série, plaque) est reprise de la fiche.":"Moteur et pompe (marque, type, n° de série, plaques) sont repris de la fiche."}</p>
+      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 10px"}}>{vent?(ventSeul?"Le ventilateur (type, plaque, sens de rotation, dimensions) est repris de la fiche.":"Ventilateur (type, plaque, sens de rotation, dimensions) et moteur sont repris de la fiche."):estSansMoteur(v)?"La pompe (marque, type, n° de série, plaque) est reprise de la fiche.":"Moteur et pompe (marque, type, n° de série, plaques) sont repris de la fiche."}</p>
       <label style={S.lbl}>Remarque sur l'ensemble (âge, état général, conseil…)</label>
-      <textarea value={data.remarque_releve||""} onChange={e=>upd("remarque_releve",e.target.value)} placeholder="Ex : L'ensemble date de 2005 mais reste conforme, prévoir une pompe neuve lors du prochain entretien." style={{...S.inp,minHeight:60,resize:"vertical",fontFamily:"inherit"}}/>
+      <textarea value={data.remarque_releve||""} onChange={e=>upd("remarque_releve",e.target.value)} placeholder={vent?"Ex : L'ensemble reste en bon état, prévoir un contrôle des courroies dans six mois.":"Ex : L'ensemble date de 2005 mais reste conforme, prévoir une pompe neuve lors du prochain entretien."} style={{...S.inp,minHeight:60,resize:"vertical",fontFamily:"inherit"}}/>
     </div>}
     {dip&&<div style={{...S.card,border:"1.5px solid #1B4F8A"}}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Rapport de travaux — pompe DIP</p>
@@ -3358,18 +3455,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       <p style={{fontSize:11,color:"#9CA3AF",margin:"10px 0 0"}}>Les photos déjà prises sur la fiche (catégories correspondantes) sont utilisées automatiquement. Sinon, ajoutez-les ici.</p>
     </div>}
 
-    <div style={S.card}>
-      <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Rapport électrique — captures d'appareil (ADX, RLC, Hipot, Surge…)</p>
-      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 12px"}}>Ajoutez autant de captures que nécessaire, avec un court commentaire pour chacune.</p>
-      {captures().map((c,i)=>(
-        <div key={i} style={{display:"flex",gap:10,alignItems:"center",marginBottom:8,padding:"6px 8px",background:"#F8F9FA",borderRadius:8}}>
-          <img src={c.url} alt="capture" style={{width:70,height:52,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer"}} onClick={()=>window.open(c.url,"_blank")}/>
-          <input type="text" value={c.caption||""} onChange={e=>majCaption(i,e.target.value)} placeholder="Commentaire (optionnel)..." style={{...S.inp,flex:1}}/>
-          <button onClick={()=>supprimerCapture(i)} style={{background:"#FFF5F5",border:"1px solid #D73A49",borderRadius:6,color:"#D73A49",padding:"6px 10px",cursor:"pointer"}}>✕</button>
-        </div>
-      ))}
-      {ficheId?<SourcesPhoto multiple={false} occupe={uploading==="capture"} onFichiers={fs=>ajouterCapture(fs[0])} styleBouton={S.p2}/>:<span style={{fontSize:11,color:"#9CA3AF"}}>Enregistrez d'abord la fiche pour ajouter une capture.</span>}
-    </div>
+    {carteCaptures}
 
     <div style={S.card}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 12px"}}>Vibration et mesures mécaniques</p>
@@ -3419,11 +3505,64 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
     </div>}
     </>}
 
+    {vent&&<>
+    <div style={S.card}>
+      <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>📷 Photos du rapport</p>
+      <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 12px"}}>Les photos de la fiche sont reprises d'après leur catégorie (vue d'ensemble, plaques, captures SKF, « Divers » pour les photos après démontage, matériel fini) ; sinon touchez « Photo » ou « Fichier ». Un rapport peut ne pas toutes les utiliser.</p>
+      <div style={{display:"flex",flexWrap:"wrap",gap:16}}>
+        {PHOTOS_VENTILATEUR.filter(k=>!(ventSeul&&PHOTOS_MOTEUR_VENTILATEUR.includes(k))).map(k=>RAPPORT_PHOTO_SLOTS.find(x=>x.key===k)).map(sl=><BlocPhotoRapport key={sl.key} slot={sl} url={photosResolved[sl.key]} ficheId={ficheId} uploading={uploading} onUpload={uploadManuel}/>)}
+      </div>
+    </div>
+
+    {!ventSeul&&carteCaptures}
+
+    <div style={S.card}>
+      <p style={{fontSize:13,fontWeight:700,margin:"0 0 12px"}}>Vibration et mesures mécaniques</p>
+      <div style={{marginBottom:12}}><label style={S.lbl}>Commentaire — essai à l'arrivée</label><textarea value={data.commentaire_vibration_avant||""} onChange={e=>upd("commentaire_vibration_avant",e.target.value)} placeholder="Ex : Le ventilateur vibre au-dessus de la norme à cause d'un balourd de la turbine." style={{...S.inp,minHeight:50,resize:"vertical",fontFamily:"inherit"}}/></div>
+      <LigneVerdict label={"Portée de l'arbre du ventilateur : "+(v.mesure_arbre_v||"—")+" mm"} rk="verdict_arbre_v" data={data} upd={upd}/>
+      {!ventSeul&&<>
+        <LigneVerdict label={"Moteur — portée interne avant (arbre) : "+(v.mesure_arbre_av||"—")+" mm"} rk="verdict_arbre_av" data={data} upd={upd}/>
+        <LigneVerdict label={"Moteur — portée extérieure avant (flasque) : "+(v.mesure_flasque_av||"—")+" mm"} rk="verdict_flasque_av" data={data} upd={upd}/>
+        <LigneVerdict label={"Moteur — portée interne arrière (arbre) : "+(v.mesure_arbre_ar||"—")+" mm"} rk="verdict_arbre_ar" data={data} upd={upd}/>
+        <LigneVerdict label={"Moteur — portée extérieure arrière (flasque) : "+(v.mesure_flasque_ar||"—")+" mm"} rk="verdict_flasque_ar" data={data} upd={upd}/>
+        <div style={{marginTop:6,marginBottom:10}}><label style={S.lbl}>Commentaire — roulements du moteur</label><textarea value={data.commentaire_roulements||""} onChange={e=>upd("commentaire_roulements",e.target.value)} style={{...S.inp,minHeight:50,resize:"vertical",fontFamily:"inherit"}}/></div>
+      </>}
+      <div style={{marginTop:6,marginBottom:0}}><label style={S.lbl}>Commentaire — démontage</label><input type="text" value={data.commentaire_demontage||""} onChange={e=>upd("commentaire_demontage",e.target.value)} style={S.inp}/></div>
+    </div>
+
+    {!ventSeul&&<div style={S.card}>
+      <p style={{fontSize:13,fontWeight:700,margin:"0 0 12px"}}>Conformité — électrique</p>
+      <LigneVerdict label="Isolement entre enroulements (bobinage)" rk="verdict_bobinage" data={data} upd={upd}/>
+      <LigneVerdict label="Isolement à la masse" rk="verdict_masse" data={data} upd={upd}/>
+      <div style={{marginBottom:0}}><label style={S.lbl}>L'ensemble est (essais en charge)</label><input type="text" value={data.ensemble_libre||""} onChange={e=>upd("ensemble_libre",e.target.value)} style={S.inp}/></div>
+    </div>}
+
+    <div style={S.card}>
+      <p style={{fontSize:13,fontWeight:700,margin:"0 0 12px"}}>Conclusion</p>
+      <LigneVerdict label="La partie ventilation est…" rk="verdict_ventilation" data={data} upd={upd}/>
+      {!ventSeul&&<>
+        <LigneVerdict label="La partie mécanique du moteur est…" rk="verdict_meca" data={data} upd={upd}/>
+        <LigneVerdict label="La partie bobinage ADX est…" rk="verdict_elec" data={data} upd={upd}/>
+      </>}
+      <LigneVerdict label="Peinture et contrôle qualité…" rk="verdict_cq" data={data} upd={upd}/>
+      <div style={{marginBottom:10}}><label style={S.lbl}>Conclusion libre (une phrase par ligne)</label><textarea value={data.conclusion_ventilateur||""} onChange={e=>upd("conclusion_ventilateur",e.target.value)} placeholder={nature==="expertise"?"Ex : La turbine est corrodée et déséquilibrée, d'où les vibrations constatées à l'arrivée.":"Ex : Après entretien, le ventilateur tourne sans vibration ni bruit anormal."} style={{...S.inp,minHeight:80,resize:"vertical",fontFamily:"inherit"}}/></div>
+      <div style={{marginBottom:10}}><label style={S.lbl}>{nature==="expertise"?"Travaux préconisés":"Travaux réalisés"} (une ligne par travail)</label><textarea value={data.travaux_rapport||""} onChange={e=>upd("travaux_rapport",e.target.value)} style={{...S.inp,minHeight:80,resize:"vertical",fontFamily:"inherit"}}/>
+        <p style={{fontSize:11,color:"#9CA3AF",margin:"4px 0 0"}}>Repris des notes de la fiche (« Travaux {nature==="expertise"?"conseillés":"effectués"} ») : relisez-les avant d'envoyer le rapport.</p></div>
+      <div style={{marginBottom:10}}><label style={S.lbl}>Préconisation</label>
+        <select value={String(data.preconisation||"").indexOf("Autre:")===0?"Autre":(data.preconisation||"")} onChange={e=>upd("preconisation",e.target.value==="Autre"?"Autre:":e.target.value)} style={{...S.sel,maxWidth:360}} aria-label="Préconisation">
+          <option value="">— Aucune</option><option value="Entretien préconisé">Entretien préconisé</option><option value="Entretien non préconisé">Entretien non préconisé</option><option value="Remplacement préconisé">Remplacement préconisé</option><option value="Autre">Autre…</option>
+        </select>
+        {String(data.preconisation||"").indexOf("Autre:")===0&&<input type="text" value={String(data.preconisation).replace("Autre:","")} onChange={e=>upd("preconisation","Autre:"+e.target.value)} placeholder="Préciser…" style={{...S.inp,marginTop:6}}/>}
+      </div>
+      {nature!=="expertise"&&<div style={{marginBottom:0}}><label style={S.lbl}>Départ de nos ateliers — contrôle final</label><textarea value={data.commentaire_apres||""} onChange={e=>upd("commentaire_apres",e.target.value)} style={{...S.inp,minHeight:50,resize:"vertical",fontFamily:"inherit"}}/></div>}
+    </div>
+    </>}
+
     <div style={S.card}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 12px"}}>Signatures</p>
-      {!(pompeAutre&&nature==="expertise")&&<div style={{marginBottom:10}}><label style={S.lbl}>{pompeAutre?"Certifié conforme par":"Entretien certifié conforme par"}</label><ChampTechniciensMultiples valeur={data.certifie_par||""} onChange={nv=>upd("certifie_par",nv)} techs={techsList}/></div>}
-      <div style={{marginBottom:10}}><label style={S.lbl}>{pompeAutre&&nature==="expertise"?"Expertise réalisée par":"Rapport réalisé par"}</label><ChampTechniciensMultiples valeur={data.realise_par||""} onChange={nv=>upd("realise_par",nv)} techs={techsList}/></div>
-      {pompeAutre&&<div style={{marginBottom:10}}><label style={S.lbl}>Vérifié par</label><ChampTechniciensMultiples valeur={data.verifie_par||""} onChange={nv=>upd("verifie_par",nv)} techs={techsList}/></div>}
+      {!((pompeAutre||vent)&&nature==="expertise")&&<div style={{marginBottom:10}}><label style={S.lbl}>{pompeAutre||vent?"Certifié conforme par":"Entretien certifié conforme par"}</label><ChampTechniciensMultiples valeur={data.certifie_par||""} onChange={nv=>upd("certifie_par",nv)} techs={techsList}/></div>}
+      <div style={{marginBottom:10}}><label style={S.lbl}>{(pompeAutre||vent)&&nature==="expertise"?"Expertise réalisée par":"Rapport réalisé par"}</label><ChampTechniciensMultiples valeur={data.realise_par||""} onChange={nv=>upd("realise_par",nv)} techs={techsList}/></div>
+      {(pompeAutre||vent)&&<div style={{marginBottom:10}}><label style={S.lbl}>Vérifié par</label><ChampTechniciensMultiples valeur={data.verifie_par||""} onChange={nv=>upd("verifie_par",nv)} techs={techsList}/></div>}
       <div style={{marginBottom:0}}><label style={S.lbl}>Date du rapport</label><input type="date" value={data.date||""} onChange={e=>upd("date",e.target.value)} style={{...S.inp,maxWidth:200}}/></div>
     </div>
 

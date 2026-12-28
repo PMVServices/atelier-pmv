@@ -15,7 +15,7 @@ export const TYPES_BLOC=[
 export const STYLES=[["normal","Normal"],["gras","Gras"],["rouge","Rouge (attention)"]];
 export const OPERATEURS=[["rempli","est rempli"],["vide","est vide"],["egal","est égal à"],["different","est différent de"]];
 export const TAILLES_PHOTO=[["petite","Petite"],["moyenne","Moyenne"],["grande","Grande"]];
-// pompe et ventilateur n'avaient pas de rapport : il se compose entièrement ici (couverture, identification et conclusion sont automatiques)
+// pompe et ventilateur : rapport de travaux ou d'expertise (rapportModele.js), au lieu du rapport moteur
 export const typeGenerique=t=>t==="Pompe"||t==="Ventilateur";
 
 const JETON=/\{\{\s*([A-Za-z0-9_:]+)\s*\}\}/g;
