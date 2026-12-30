@@ -13,8 +13,8 @@ const BTN = {background: "#fff", color: BLEU, border: "1px solid " + BLEU, borde
 const CARTE = {background: "#fff", border: "1px solid #DDE2E8", borderRadius: 10, padding: "12px 14px", marginBottom: 12, breakInside: "avoid"};
 const PETIT = {fontSize: 14, color: GRIS};
 const SUITE = {borderTop: "1px solid #EDF0F3", paddingTop: 8, marginTop: 8}; // entre deux lignes d'une même carte
-const CLE_HORS = "pmv_aide_devis_hors"; // agendas décochés, retenus sur l'appareil
-const lireHors = () => { try { const l = JSON.parse(localStorage.getItem(CLE_HORS) || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+export const CLE_HORS = "pmv_aide_devis_hors"; // agendas décochés, retenus sur l'appareil (partagés avec l'onglet « Heures »)
+export const lireHors = () => { try { const l = JSON.parse(localStorage.getItem(CLE_HORS) || "[]"); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
 
 // « État visuel arbre avant » → « Arbre avant » : on lit la pièce tout de suite
 const courtEtat = (l) => { const s = l.replace(/^État\s+(visuel\s+)?(du\s+|de la\s+|de l['’]\s*|des\s+)?/i, ""); return s.charAt(0).toUpperCase() + s.slice(1); };
