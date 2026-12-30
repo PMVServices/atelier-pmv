@@ -10,6 +10,9 @@ import {exporterRapportDocx} from "./rapportDocx";
 import {exporterRapportCheminee} from "./rapportLivretDocx";
 import {chargerConfigRapports} from "./configRapports";
 import {typeGenerique} from "./rapportPerso";
+import {CLES_NOTES, RUBRIQUES_NOTES, notesFiche} from "./rapportNotes";
+import {LegendesCtx, useLegendes, FenetreLegende} from "./LegendesPhotos";
+import {sansLegendes} from "./legendes";
 import {lirePlanningLibre, modifierPlanningLibre, nouvelIdLibre, estIdLibre} from "./planningLibre";
 import {apercuRapportCheminee} from "./rapportLivretHtml";
 import {MATERIEL_CHEMINEE_DEFAUT, VERDICTS_CHEMINEE, PHOTOS_RAPPORT_CHEMINEE, SERIES_RAPPORT_CHEMINEE, valeursDepartRapportCheminee, resoudrePhotosCheminee} from "./rapportCheminee";
@@ -848,11 +851,13 @@ function urgenceInfo(v,statut){
   return{id:"ok",label:"À faire",color:"#22863A",bg:"#F0FFF4",echeance:echStr,texte,phase:a.phase,jours:j};
 }
 function fmt(iso){if(!iso)return "—";return new Date(iso).toLocaleDateString("fr-FR");}
-// ajoute les catégories demandées par le code (avant « Divers ») quand la table categories_photos ne les a pas
+// « Divers » en tête de la liste des catégories (demande du 30/12/2026)
+const diversEnTete=liste=>[...liste.filter(c=>c.nom==="Divers"),...liste.filter(c=>c.nom!=="Divers")];
+// ajoute les catégories demandées par le code quand la table categories_photos ne les a pas, et met « Divers » en premier
 function avecCategoriesDemandees(liste){
   const manque=CATEGORIES_DEMANDEES.filter(n=>!liste.some(c=>c.nom===n)).map(n=>({nom:n,slug:slugCat(n)}));
   const i=liste.findIndex(c=>c.nom==="Divers");
-  return i<0?[...liste,...manque]:[...liste.slice(0,i),...manque,...liste.slice(i)];
+  return diversEnTete(i<0?[...liste,...manque]:[...liste.slice(0,i),...manque,...liste.slice(i)]);
 }
 function slugCat(s){return s.toLowerCase().replace(/['\s]/g,"_").replace(/é|è|ê/g,"e").replace(/à|â/g,"a").replace(/î|ï/g,"i").replace(/[^a-z0-9_]/g,"");}
 function slug(s){return (s||"").replace(/\s+/g,"_").replace(/[^a-zA-Z0-9_\-]/g,"").substring(0,30);}
@@ -1146,6 +1151,7 @@ function ChampTexteDictee({champId,valeur,onChange,erreur}){
 function BoutonPhotoSkf({categorie,ficheId,cheminBase,photos=[],onPhotoAdded}){
   var uplState=React.useState(false);
   var upl=uplState[0]; var setUpl=uplState[1];
+  var vueState=React.useState(false);
   var photo=photos.find(function(p){return p.categorie_nom===categorie;});
   function upload(file){
     if(!file)return;
@@ -1163,7 +1169,8 @@ function BoutonPhotoSkf({categorie,ficheId,cheminBase,photos=[],onPhotoAdded}){
   return(<div style={{display:"flex",gap:8,alignItems:"center",marginTop:4,flexWrap:"wrap"}}>
     <span style={{fontSize:12,fontWeight:600,color:"#374151"}}>{categorie}</span>
     {photo&&<div style={{display:"flex",gap:8,alignItems:"center"}}>
-      <img src={photo.url} alt={categorie} style={{width:60,height:45,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer"}} onClick={function(){window.open(photo.url,"_blank");}}/>
+      <img src={photo.url} alt={categorie} style={{width:60,height:45,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer"}} onClick={function(){vueState[1](true);}}/>
+      {vueState[0]&&<Visionneuse photos={[photo]} index={0} onIndex={function(){}} onFermer={function(){vueState[1](false);}}/>}
       <span style={{fontSize:11,color:"#22863A"}}>{"OK"}</span>
     </div>}
     {ficheId
@@ -1237,8 +1244,7 @@ function SectionPhotos({etape,ficheId,cheminBase,categories,photos,toutes,onPhot
     <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}><select value={cat} onChange={e=>setCat(e.target.value)} style={{...S.sel,flex:1,minWidth:130,fontSize:12}}><option value="">— Catégorie</option>{categories.map(c=><option key={c.nom}>{c.nom}</option>)}</select></div>
     <div style={{marginTop:8}}><SourcesPhoto occupe={uploading} onFichiers={deposer} styleBouton={S.p2}/></div>
     {errMsg&&<p style={{fontSize:11,color:"#D73A49",marginTop:4}}>{errMsg}</p>}
-    {apercu&&tablePhotos!=="fiche_photos"&&<Visionneuse photos={photosEtape} index={Math.max(0,photosEtape.indexOf(apercu))} onIndex={k=>setApercu(photosEtape[k])} onFermer={()=>setApercu(null)}/>}
-    {apercu&&tablePhotos==="fiche_photos"&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.9)",zIndex:500,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}} onClick={()=>setApercu(null)}><img src={apercu.url} alt={apercu.categorie_nom} style={{maxWidth:"92vw",maxHeight:"82vh",objectFit:"contain",borderRadius:8}}/><p style={{color:"#fff",marginTop:10,fontSize:13}}>{apercu.categorie_nom} — {apercu.nom_fichier}</p><p style={{color:"rgba(255,255,255,0.5)",fontSize:11,marginTop:4}}>Appuyez pour fermer</p></div>}
+    {apercu&&<Visionneuse photos={photosEtape} index={Math.max(0,photosEtape.indexOf(apercu))} onIndex={k=>setApercu(photosEtape[k])} onFermer={()=>setApercu(null)}/>}
   </div>);
 }
 
@@ -1303,7 +1309,7 @@ function ChampPhotoRequise({c,v,onChange,etape,ficheId,cheminBase,photos=[],onPh
         {siennes.length===0&&<button type="button" onClick={()=>onChange(c.id,"impossible")} style={{background:"none",border:"none",padding:"8px 4px",fontSize:12,color:"#6B7280",textDecoration:"underline",cursor:"pointer"}}>Photo impossible ?</button>}
       </div>}
     {erreur&&<p style={{fontSize:11,color:"#D73A49",margin:"6px 0 0"}}>{erreur}</p>}
-    {apercu&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.9)",zIndex:500,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}} onClick={()=>setApercu(null)}><img src={apercu.url} alt={c.label} style={{maxWidth:"92vw",maxHeight:"82vh",objectFit:"contain",borderRadius:8}}/><p style={{color:"#fff",marginTop:10,fontSize:13}}>{c.label}</p><p style={{color:"rgba(255,255,255,0.5)",fontSize:11,marginTop:4}}>Appuyez pour fermer</p></div>}
+    {apercu&&<Visionneuse photos={siennes} index={Math.max(0,siennes.indexOf(apercu))} onIndex={k=>setApercu(siennes[k])} onFermer={()=>setApercu(null)}/>}
   </div>);
 }
 
@@ -2679,6 +2685,7 @@ function FicheItem({f,onOpen,onApercu,onDelete,onStatutChange,categories,onDupli
   const [uploadEnCours,setUploadEnCours]=useState(false);
   const [photoASuppr,setPhotoASuppr]=useState(null);const [supprEnCours,setSupprEnCours]=useState(false);
   const [survolDepot,depotProps]=useDepotImages(fs=>deposerPhotos(fs));
+  const legendes=useLegendes("fiche_valeurs",ouvert?f.id:null);const [vue,setVue]=useState(null);
   const ch=cheminFiche({client:f.client,de:f.de,materiel_lieu:f.materiel});
   const st=statutInfo(f.statut_chantier);
 
@@ -2723,6 +2730,7 @@ function FicheItem({f,onOpen,onApercu,onDelete,onStatutChange,categories,onDupli
     const rec=await db.post("fiche_photos",{fiche_id:f.id,storage_path:path,nom_fichier:file.name,categorie_nom:catPhoto,categorie_slug:((categories||[]).find(c=>c.nom===catPhoto)||{}).slug||slugCat(catPhoto),etape:""});
     if(!(rec&&rec[0])){await db.deleteFile(path);throw new Error("La photo n'a pas pu être rattachée à la fiche.");}
     setPhotos(prev=>[...prev,{...rec[0],url:db.photoUrl(path)}]);
+    legendes.demander({...rec[0],url:db.photoUrl(path)});
   }
   async function deposerPhotos(fs){
     if(!ajoutPhoto||!catPhoto){alert("Ouvrez « Ajouter photo », choisissez une catégorie, puis glissez la photo.");return;}
@@ -2749,7 +2757,7 @@ function FicheItem({f,onOpen,onApercu,onDelete,onStatutChange,categories,onDupli
     await telechargerZip(d.photos,d.valeurs,ch.chemin.replace(/\//g,"_")||f.de,d.opts);
   }
 
-  return(<div style={{marginLeft:20,marginBottom:6,borderLeft:"2px solid #E2E6EA",paddingLeft:12}}>
+  return(<LegendesCtx.Provider value={legendes}><div style={{marginLeft:20,marginBottom:6,borderLeft:"2px solid #E2E6EA",paddingLeft:12}}>
     {/* En-tête lieu/identification */}
     <div style={{display:"flex",alignItems:"center",gap:8,cursor:"pointer",padding:"8px 10px",background:"#fff",borderRadius:8,border:"1px solid #E2E6EA"}} onClick={toggle}>
       <span style={{fontSize:15}}>{ouvert?"📂":"📁"}</span>
@@ -2817,7 +2825,7 @@ function FicheItem({f,onOpen,onApercu,onDelete,onStatutChange,categories,onDupli
       <ConfirmerSuppressionPhoto photo={photoASuppr} occupe={supprEnCours} onConfirmer={supprimerUnePhoto} onAnnuler={()=>setPhotoASuppr(null)} styleBouton={S.p2} styleBoutonDanger={S.pDanger}/>
       {photos.length>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(72px,1fr))",gap:6,marginTop:6}}>
         {photos.map((p,i)=>(
-          <div key={i} style={{position:"relative",cursor:"pointer"}} onClick={()=>window.open(p.url,"_blank")}>
+          <div key={i} style={{position:"relative",cursor:"pointer"}} onClick={()=>setVue(i)}>
             {!lecture&&<CroixPhoto onClick={()=>setPhotoASuppr(p)}/>}
             <img src={p.url} alt={p.categorie_nom||""} style={{width:"100%",aspectRatio:"1",objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA"}}/>
             {p.categorie_nom&&<div style={{position:"absolute",bottom:0,left:0,right:0,background:"rgba(0,0,0,0.6)",color:"#fff",fontSize:8,padding:"2px 3px",borderRadius:"0 0 6px 6px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.categorie_nom}</div>}
@@ -2826,7 +2834,10 @@ function FicheItem({f,onOpen,onApercu,onDelete,onStatutChange,categories,onDupli
       </div>}
       {!loadingP&&photos.length===0&&<div style={{fontSize:12,color:"#9CA3AF",textAlign:"center",padding:8}}>Aucune photo — utilisez "Ajouter photo" ou prenez des photos dans la fiche</div>}
     </div>}
-  </div>);
+  </div>
+  {vue!==null&&photos.length>0&&<Visionneuse photos={photos} index={vue} onIndex={setVue} onFermer={()=>setVue(null)} lecture={lecture}/>}
+  <FenetreLegende L={legendes} Dictee={BoutonDictee}/>
+  </LegendesCtx.Provider>);
 }
 
 // ─── DOSSIER DE (niveau 2) ───────────────────────────────────────────────
@@ -2972,7 +2983,7 @@ function PageChoix({onChoisir,onRetour}){
 
 // ─── RAPPORT CLIENT (moteur) ────────────────────────────────────────────
 const VERDICT_OPTIONS=["Conforme","Non conforme","Autre"];
-const RAPPORT_TEXT_KEYS=["nature_rapport","remarque_releve","pression_attendue","commentaire_pression","conclusion_pompe","preconisation","bouchon_stockage","verifie_par","mois_annee","adresse_chantier","contact","bordereau","commande_achat","date_depart","materiel_controle","descriptif_travaux","commentaire_vibration_avant","commentaire_roulements","commentaire_demontage","ensemble_libre","commentaire_apres","certifie_par","realise_par","date","adx_captures","adx_fiche","sections","termine","termine_le","dip_pompe_texte","dip_conclusion","travaux_rapport","conclusion_ventilateur"];
+const RAPPORT_TEXT_KEYS=["nature_rapport","remarque_releve","pression_attendue","commentaire_pression","conclusion_pompe","preconisation","bouchon_stockage","verifie_par","mois_annee","adresse_chantier","contact","bordereau","commande_achat","date_depart","materiel_controle","descriptif_travaux","commentaire_vibration_avant","commentaire_roulements","commentaire_demontage","ensemble_libre","commentaire_apres","certifie_par","realise_par","date","adx_captures","adx_fiche","sections","termine","termine_le","dip_pompe_texte","dip_conclusion","travaux_rapport","conclusion_ventilateur","demande_client",...CLES_NOTES];
 // ventilateur : textes préremplis depuis la fiche ; vidés à la main, ils sont enregistrés vides (sinon l'ancien texte reviendrait à la prochaine ouverture)
 const RAPPORT_SECTIONS_VENTILATEUR=[
   {key:"iso",label:"Tableau de la norme ISO des vibrations"},
@@ -3074,13 +3085,17 @@ function LigneVerdict({label,rk,data,upd}){
 }
 
 function BlocPhotoRapport({slot,url,ficheId,uploading,onUpload}){
+  const [vue,setVue]=useState(false);const L=React.useContext(LegendesCtx);
+  const legende=url&&L?L.de(url):"";
   return(<div style={{display:"flex",flexDirection:"column",gap:6,alignItems:"center"}}>
     {url
-      ?<img src={url} alt={slot.label} style={{width:110,height:80,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer"}} onClick={()=>window.open(url,"_blank")}/>
+      ?<img src={url} alt={slot.label} style={{width:110,height:80,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer"}} onClick={()=>setVue(true)}/>
       :<div style={{width:110,height:80,borderRadius:6,border:"1.5px dashed #D1D5DB",display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,color:"#9CA3AF",textAlign:"center",padding:4}}>Non disponible</div>
     }
     {ficheId?<SourcesPhoto multiple={false} petit occupe={uploading===slot.key} onFichiers={fs=>onUpload(slot.key,fs[0])} styleBouton={S.p2}/>:<span style={{fontSize:10,color:"#9CA3AF"}}>Enregistrez d'abord la fiche</span>}
     <span style={{fontSize:10,color:"#6B7280",textAlign:"center"}}>{slot.label}</span>
+    {legende&&<span style={{fontSize:10,color:"#1B4F8A",textAlign:"center",maxWidth:140,overflowWrap:"anywhere"}}>💬 {legende}</span>}
+    {vue&&url&&<Visionneuse photos={[{url,categorie_nom:slot.label}]} index={0} onIndex={()=>{}} onFermer={()=>setVue(false)}/>}
   </div>);
 }
 
@@ -3102,7 +3117,24 @@ function champsRapportListe(type){
   return out;
 }
 // ce que les rapports reçoivent en plus des photos (jamais enregistré) : type de matériel, photos de la fiche, champs, et le brouillon de la Maintenance pour un aperçu
-function metaRapport(type,photosFiche,config){return {type,fiche:photosFiche||[],champs:champsRapport(type),config:config||null};}
+// étapes et champs d'UNE fiche, dans l'ordre : les rapports y lisent les observations et remarques (rapportNotes.js)
+function etapesRapport(type,v){const champs=champsPourFiche(type,v);return insererEtapeSuiviDevis(etapesPourType(type,v),v,cleAtelier(type)).map(nom=>({nom,champs:champs[nom]||[]}));}
+function metaRapport(type,photosFiche,config){return {type,fiche:photosFiche||[],champs:champsRapport(type),config:config||null,etapesDe:v=>etapesRapport(type,v)};}
+// Page du rapport : la demande du client et les remarques de la fiche, rubrique par rubrique, à corriger ou vider avant l'envoi
+function CarteRemarques({v,data,upd,meta,nature,avecDemande}){
+  const auto=notesFiche(v,meta,nature);
+  const rubriques=RUBRIQUES_NOTES.filter(([cle])=>auto[cle].length||has_(data["obs_"+cle]));
+  const demande=data.demande_client!==undefined?data.demande_client:(v.demande_client||"");
+  const zone={...S.inp,resize:"vertical",fontFamily:"inherit"};
+  return(<div style={{...S.card,border:"1.5px solid #1B4F8A"}}>
+    <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Demande du client et remarques de la fiche</p>
+    <p style={{fontSize:11,color:"#6B7280",margin:"0 0 12px"}}>Tout ce qui est écrit sur la fiche est repris dans le rapport. <b>Relisez avant d'envoyer</b> : corrigez, ou videz une case pour ne rien imprimer (la fiche n'est pas modifiée).</p>
+    {(avecDemande||has_(demande))&&<div style={{marginBottom:10}}><label style={S.lbl}>Demande du client</label><textarea value={demande} onChange={e=>upd("demande_client",e.target.value)} aria-label="Demande du client" style={{...zone,minHeight:50}}/></div>}
+    {rubriques.map(([cle,titre])=>{const texte=data["obs_"+cle]!==undefined?data["obs_"+cle]:auto[cle].join("\n");
+      return <div key={cle} style={{marginBottom:10}}><label style={S.lbl}>{titre}</label><textarea value={texte} onChange={e=>upd("obs_"+cle,e.target.value)} aria-label={"Remarques — "+titre} rows={Math.min(8,Math.max(2,String(texte).split("\n").length+1))} style={zone}/></div>;})}
+    {!rubriques.length&&<p style={{fontSize:12,color:"#9CA3AF",margin:0}}>Aucune observation saisie sur la fiche.</p>}
+  </div>);
+}
 // charge une fiche comme le font les pages de rapport (valeurs, photos, réponses déjà enregistrées) : sert à l'aperçu de la Maintenance
 // rapport d'une fiche validée avant l'ajout de la date de fin : reprise dans l'historique (affichage seulement, rien n'est écrit)
 async function completerDateFin(ficheId,vv){
@@ -3172,6 +3204,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
   const [noteStatut,setNoteStatut]=useState("");
   // réponses déjà enregistrées ou retouchées : vidées, elles sont écrites vides (sinon l'ancien texte revenait à la réouverture)
   const clesSuiviesRef=useRef(new Set());
+  const legendes=useLegendes("fiche_valeurs",ficheId);
 
   useEffect(()=>{
     if(!ficheId){setLoading(false);return;}
@@ -3214,7 +3247,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
 
   const photosResolved={};
   RAPPORT_PHOTO_SLOTS.forEach(s=>{photosResolved[s.key]=photoDuSlot(s,photos,data);});
-  photosResolved._meta=metaRapport(typeMateriel||"Moteur",photos);
+  photosResolved._meta={...metaRapport(typeMateriel||"Moteur",photos),legendes:legendes.textes};
   const generique=typeGenerique(typeMateriel);
   const dip=typeMateriel==="Pompe"&&estPompeDip(v); // pompe DIP : rapport de travaux (relevés photo + conclusion), voir rapportModele.js
   const pompeAutre=typeMateriel==="Pompe"&&!dip; // autre pompe : rapport de travaux (entretien) ou d'expertise (diagnostic), un seul modèle (construireRapportPompe)
@@ -3277,6 +3310,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       const path=(cheminBase||"photos")+"/rapport_"+slotKey+"."+ext;
       await db.uploadPhoto(path,file);
       upd("photo_"+slotKey+"_url",db.photoUrl(path));
+      legendes.demander({url:db.photoUrl(path),storage_path:path});
     }catch(e){alert("Erreur upload : "+e.message);}
     setUploading(null);
   }
@@ -3382,7 +3416,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
     </div>
   );
 
-  return(<div style={{maxWidth:"var(--lp,820px)",margin:"0 auto",padding:"20px 16px"}}>
+  return(<LegendesCtx.Provider value={legendes}><div style={{maxWidth:"var(--lp,820px)",margin:"0 auto",padding:"20px 16px"}}>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16,flexWrap:"wrap",gap:10}}>
       <h2 style={{fontSize:20,fontWeight:700,margin:0}}>📧 Rapport client — {v.client||"—"} / {v.de||"—"}</h2>
       <button style={S.p2} onClick={onRetour}>← Retour</button>
@@ -3446,6 +3480,7 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       <label style={S.lbl}>Remarque sur l'ensemble (âge, état général, conseil…)</label>
       <textarea value={data.remarque_releve||""} onChange={e=>upd("remarque_releve",e.target.value)} placeholder={vent?"Ex : L'ensemble reste en bon état, prévoir un contrôle des courroies dans six mois.":"Ex : L'ensemble date de 2005 mais reste conforme, prévoir une pompe neuve lors du prochain entretien."} style={{...S.inp,minHeight:60,resize:"vertical",fontFamily:"inherit"}}/>
     </div>}
+    <CarteRemarques v={v} data={data} upd={upd} meta={photosResolved._meta} nature={nature} avecDemande/>
     {dip&&<div style={{...S.card,border:"1.5px solid #1B4F8A"}}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Rapport de travaux — pompe DIP</p>
       <p style={{fontSize:11,color:"#9CA3AF",margin:"0 0 12px"}}>Les photos de la fiche (« Vue d'ensemble », « Plaque moteur », « Flasque avant ») sont reprises d'office ; touchez « Photo » ou « Fichier » pour en choisir une autre. Plaque du nouveau moteur : une 2e photo « Plaque moteur » dans la fiche est reprise, sinon ajoutez-la ici.</p>
@@ -3600,7 +3635,9 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
       <button style={{...S.p1,background:"#22863A"}} onClick={exporterWord} disabled={exportingWord}>{exportingWord?"⏳ ...":"📝 Exporter en Word"}</button>
     </div>
     <div style={{marginBottom:30}}><BlocRapportTermine termine={data.termine==="Oui"} termineLe={data.termine_le} statutChantier={statutChantier} occupe={saving} peut={!!ficheId} onTerminer={terminer} note={noteStatut}/></div>
-  </div>);
+  </div>
+  <FenetreLegende L={legendes} Dictee={BoutonDictee}/>
+  </LegendesCtx.Provider>);
 }
 
 // ─── RAPPORT CLIENT (cheminée de freinage, PMV Rail) ───────────────────────
@@ -3609,8 +3646,9 @@ function PageRapport({ficheId,techs,onRetour,typeMateriel,statutChantier,onStatu
 const PREFIXE_RAPPORT_CHEMINEE="rapportch_";
 
 function ListePhotosRapport({serie,urlsFiche,urlsMain,ficheId,uploading,onAjouter,onRetirer}){
+  const [vue,setVue]=useState(null);
   const miniature=(url,retirable,i)=>(<div key={url+i} style={{position:"relative"}}>
-    <img src={url} alt={serie.label} style={{width:110,height:80,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer"}} onClick={()=>window.open(url,"_blank")}/>
+    <img src={url} alt={serie.label} style={{width:110,height:80,objectFit:"cover",borderRadius:6,border:"1px solid #E2E6EA",cursor:"pointer"}} onClick={()=>setVue(url)}/>
     {retirable&&<button type="button" onClick={()=>onRetirer(serie.key,url)} title="Retirer cette photo du rapport" style={{position:"absolute",top:2,right:2,background:"#FFF5F5",border:"1px solid #D73A49",borderRadius:6,color:"#D73A49",padding:"0 6px",cursor:"pointer",fontSize:12}}>✕</button>}
   </div>);
   return(<div style={{marginBottom:14}}>
@@ -3618,6 +3656,7 @@ function ListePhotosRapport({serie,urlsFiche,urlsMain,ficheId,uploading,onAjoute
     <div style={{display:"flex",flexWrap:"wrap",gap:10,alignItems:"center",marginTop:4}}>
       {urlsFiche.map((u,i)=>miniature(u,false,i))}
       {urlsMain.map((u,i)=>miniature(u,true,i+100))}
+      {vue&&<Visionneuse photos={[{url:vue,categorie_nom:serie.label}]} index={0} onIndex={()=>{}} onFermer={()=>setVue(null)}/>}
       {urlsFiche.length+urlsMain.length===0&&<span style={{fontSize:11,color:"#9CA3AF"}}>Aucune photo</span>}
     </div>
     <div style={{marginTop:6}}>{ficheId?<SourcesPhoto multiple={false} petit occupe={uploading==="serie_"+serie.key} onFichiers={fs=>onAjouter(serie.key,fs[0])} styleBouton={S.p2}/>:null}</div>
@@ -3626,6 +3665,7 @@ function ListePhotosRapport({serie,urlsFiche,urlsMain,ficheId,uploading,onAjoute
 
 function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChange}){
   const [noteStatut,setNoteStatut]=useState("");
+  const legendes=useLegendes("fiche_valeurs",ficheId);
   const [loading,setLoading]=useState(true);
   const [v,setV]=useState({});
   const [photos,setPhotos]=useState([]);
@@ -3661,7 +3701,7 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
   const cheminBase=cheminFiche(v).chemin;
   function upd(k,val){setData(p=>({...p,[k]:val}));}
   const resolues=resoudrePhotosCheminee(photos,data);
-  resolues._meta=metaRapport(TYPE_CHEMINEE,photos);
+  resolues._meta={...metaRapport(TYPE_CHEMINEE,photos),legendes:legendes.textes};
   const listeMain=cle=>{try{const a=JSON.parse(data["liste_"+cle]||"[]");return Array.isArray(a)?a:[];}catch(e){return [];}};
 
   async function envoyer(file,nom){
@@ -3673,13 +3713,13 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
   async function uploadManuel(cle,file){
     if(!file||!ficheId)return;
     setUploading(cle);
-    try{upd("photo_"+cle+"_url",await envoyer(file,cle));}catch(e){alert("Erreur upload : "+e.message);}
+    try{const url=await envoyer(file,cle);upd("photo_"+cle+"_url",url);legendes.demander({url});}catch(e){alert("Erreur upload : "+e.message);}
     setUploading(null);
   }
   async function ajouterSerie(cle,file){
     if(!file||!ficheId)return;
     setUploading("serie_"+cle);
-    try{const url=await envoyer(file,cle);upd("liste_"+cle,JSON.stringify([...listeMain(cle),url]));}catch(e){alert("Erreur upload : "+e.message);}
+    try{const url=await envoyer(file,cle);upd("liste_"+cle,JSON.stringify([...listeMain(cle),url]));legendes.demander({url});}catch(e){alert("Erreur upload : "+e.message);}
     setUploading(null);
   }
   function retirerSerie(cle,url){upd("liste_"+cle,JSON.stringify(listeMain(cle).filter(u=>u!==url)));}
@@ -3688,7 +3728,7 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
     if(!ficheId)return;
     setSaving(true);
     try{
-      const rows=Object.keys(data).filter(k=>data[k]!==undefined&&data[k]!=="").map(k=>({fiche_id:ficheId,champ_id:PREFIXE_RAPPORT_CHEMINEE+k,valeur:String(data[k])}));
+      const rows=Object.keys(data).filter(k=>data[k]!==undefined&&(data[k]!==""||k==="demande_client"||CLES_NOTES.includes(k))).map(k=>({fiche_id:ficheId,champ_id:PREFIXE_RAPPORT_CHEMINEE+k,valeur:String(data[k])}));
       if(rows.length>0)await db.upsert("fiche_valeurs",rows,"fiche_id,champ_id");
       setSaved(true);setTimeout(()=>setSaved(false),3000);
     }catch(e){alert("Erreur enregistrement : "+e.message);}
@@ -3701,7 +3741,7 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
     try{
       const d2={...data};
       if(oui){d2.termine="Oui";d2.termine_le=dateIso(new Date());}else{delete d2.termine;delete d2.termine_le;}
-      const rows=Object.keys(d2).filter(k=>d2[k]!==undefined&&d2[k]!=="").map(k=>({fiche_id:ficheId,champ_id:PREFIXE_RAPPORT_CHEMINEE+k,valeur:String(d2[k])}));
+      const rows=Object.keys(d2).filter(k=>d2[k]!==undefined&&(d2[k]!==""||k==="demande_client"||CLES_NOTES.includes(k))).map(k=>({fiche_id:ficheId,champ_id:PREFIXE_RAPPORT_CHEMINEE+k,valeur:String(d2[k])}));
       if(rows.length>0)await db.upsert("fiche_valeurs",rows,"fiche_id,champ_id");
       if(!oui)await db.del("fiche_valeurs","?fiche_id=eq."+ficheId+"&champ_id=in.("+PREFIXE_RAPPORT_CHEMINEE+"termine,"+PREFIXE_RAPPORT_CHEMINEE+"termine_le)");
       setData(d2);
@@ -3730,7 +3770,7 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
 
   if(loading)return <div style={{textAlign:"center",padding:60,color:"#9CA3AF"}}>Chargement…</div>;
 
-  return(<div style={{maxWidth:"var(--lp,820px)",margin:"0 auto",padding:"20px 16px"}}>
+  return(<LegendesCtx.Provider value={legendes}><div style={{maxWidth:"var(--lp,820px)",margin:"0 auto",padding:"20px 16px"}}>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16,flexWrap:"wrap",gap:10}}>
       <h2 style={{fontSize:20,fontWeight:700,margin:0}}>📧 Rapport client cheminée — {v.client||"—"} / {v.de||"—"}</h2>
       <button style={S.p2} onClick={onRetour}>← Retour</button>
@@ -3749,6 +3789,8 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
       {champTexte("contact","Contact (nom, affiché sous « Dates d'entrée »)","Ex : Jean Dupont",320)}
       <div style={{marginBottom:0}}><label style={S.lbl}>Descriptif des travaux réalisés</label><textarea value={data.descriptif_travaux||""} onChange={e=>upd("descriptif_travaux",e.target.value)} style={{...S.inp,minHeight:56,resize:"vertical",fontFamily:"inherit"}}/></div>
     </div>
+
+    <CarteRemarques v={v} data={data} upd={upd} meta={resolues._meta}/>
 
     <div style={S.card}>
       <p style={{fontSize:13,fontWeight:700,margin:"0 0 4px"}}>Relevé des plaques</p>
@@ -3817,7 +3859,9 @@ function PageRapportCheminee({ficheId,techs,onRetour,statutChantier,onStatutChan
       <button style={{...S.p1,background:"#22863A"}} onClick={exporterWord} disabled={exportingWord}>{exportingWord?"⏳ ...":"📝 Exporter en Word"}</button>
     </div>
     <div style={{marginBottom:30}}><BlocRapportTermine termine={data.termine==="Oui"} termineLe={data.termine_le} statutChantier={statutChantier} occupe={saving} peut={!!ficheId} onTerminer={terminer} note={noteStatut}/></div>
-  </div>);
+  </div>
+  <FenetreLegende L={legendes} Dictee={BoutonDictee}/>
+  </LegendesCtx.Provider>);
 }
 
 // Rapports des fiches : « Rapport client demandé ? » = Oui à l'entrée (demandes), rapport déjà enregistré (cases « rapport_… » du moteur, de la pompe… et « rapportch_… » de la cheminée ;
@@ -4294,7 +4338,7 @@ function PageFiche({ficheInit,typeMateriel,sessionTech,techs,clients,onAddClient
       if(noms===null){const ls=insererEtapeSuiviDevis(etapesPourType(typeRef.current,m),m,typeRef.current||"Moteur");noms=(ficheInit.etapes_validees||[]).map(i=>ls[i]).filter(Boolean);}
       setNomsValides(p=>p!==null?p:noms);
       CHAMPS_ECRITS_PAR_SUIVI.forEach(k=>{suiviLuRef.current[k]=m[k]||"";});
-      setV(p=>{const merge={...p,...m};const d=brouillonInitial;return d&&d.ficheId===ficheInit.id&&d.charge!==false?{...merge,...d.v}:merge;});setCommentaires(m["__commentaires"]||"");setChargeFini(true);});
+      setV(p=>{const merge={...p,...sansLegendes(m)};const d=brouillonInitial;return d&&d.ficheId===ficheInit.id&&d.charge!==false?{...merge,...d.v}:merge;});setCommentaires(m["__commentaires"]||"");setChargeFini(true);});
     db.get("fiche_photos","?fiche_id=eq."+ficheInit.id+"&order=created_at").then(rows=>{if(!Array.isArray(rows))return;setPhotos(rows.map(p=>({...p,url:db.photoUrl(p.storage_path)})));});
     db.get("suivi_pieces","?fiche_id=eq."+ficheInit.id).then(rows=>{if(Array.isArray(rows))setPiecesCommande(rows);});
   },[ficheInit?.id]);
@@ -4334,7 +4378,10 @@ const onChange=useCallback((id,val)=>setV(p=>{
     if(!ficheId||!champId||valeur===undefined||valeur==="")return;
     try{await db.upsertChamp(ficheId,champId,valeur);}catch(e){}
   },[ficheId]);
-  const onPhotoAdded=useCallback(p=>setPhotos(prev=>[...prev,p]),[]);
+  // chaque photo ajoutée ouvre la fenêtre de son commentaire (LegendesPhotos.js)
+  const legendes=useLegendes("fiche_valeurs",ficheId);const demanderLegende=legendes.demander;
+  const onPhotoAdded=useCallback(p=>{setPhotos(prev=>[...prev,p]);demanderLegende(p);},[demanderLegende]);
+  const photosLegendees=()=>photos.map(p=>({...p,legende:legendes.de(p)}));
   const onPhotoRemoved=useCallback(p=>setPhotos(prev=>prev.filter(x=>x!==p)),[]);
 
   async function changerStatut(newStatut){setStatutChantier(newStatut);if(ficheId){await db.patch("fiches","?id=eq."+ficheId,{statut_chantier:newStatut});if(onFicheUpdated)onFicheUpdated(ficheId,{statut_chantier:newStatut});}}
@@ -4390,6 +4437,7 @@ const onChange=useCallback((id,val)=>setV(p=>{
 
   // Photos prises avant que la fiche existe : rattachées à la fiche dès sa création (« Enregistrer » ou « Valider »)
   async function rattacherPhotos(fid){
+    legendes.rattacher(fid);
     const orphelines=photos.filter(p=>!p.fiche_id);const faites=[];
     for(const p of orphelines){try{const r=await db.post("fiche_photos",{fiche_id:fid,etape:p.etape,categorie_slug:p.categorie_slug,categorie_nom:p.categorie_nom,nom_fichier:p.nom_fichier,storage_path:p.storage_path});if(Array.isArray(r)&&r[0])faites.push(p.storage_path);}catch(e){}}
     if(faites.length)setPhotos(prev=>prev.map(p=>faites.includes(p.storage_path)?{...p,fiche_id:fid}:p));
@@ -4537,18 +4585,18 @@ const onChange=useCallback((id,val)=>setV(p=>{
       <button type="button" style={S.p2} onClick={reessayerVerrou}>🔄 Réessayer</button>
       <button type="button" style={S.p2} onClick={()=>{clearDraft();onRetour();}}>← Retour à la liste</button>
     </div>
-    {apercu&&<ApercuFiche v={v} photos={photos} statutChantier={statutChantier} commentaires={commentaires} pieces={piecesCommande} nrMap={nrMap} champsData={champsActifs} etapesData={etapesActives} onClose={()=>{setApercu(false);document.body.style.overflow="";}}/>}
+    {apercu&&<ApercuFiche v={v} photos={photosLegendees()} statutChantier={statutChantier} commentaires={commentaires} pieces={piecesCommande} nrMap={nrMap} champsData={champsActifs} etapesData={etapesActives} onClose={()=>{setApercu(false);document.body.style.overflow="";}}/>}
   </div>);
 
   if(lecture)return(<div style={{maxWidth:"var(--lp,800px)",margin:"0 auto",padding:"40px 16px",textAlign:"center",color:"#6B7280"}}>
     {!apercu&&(chargeFini?<button type="button" style={S.p1} onClick={()=>setApercu(true)}>👁 Voir l'aperçu</button>:"Chargement de l'aperçu…")}
-    {apercu&&<ApercuFiche v={v} photos={photos} statutChantier={statutChantier} commentaires={commentaires} pieces={piecesCommande} nrMap={nrMap} champsData={champsActifs} etapesData={etapesActives} onClose={()=>{setApercu(false);document.body.style.overflow="";onRetour();}}/>}
+    {apercu&&<ApercuFiche v={v} photos={photosLegendees()} statutChantier={statutChantier} commentaires={commentaires} pieces={piecesCommande} nrMap={nrMap} champsData={champsActifs} etapesData={etapesActives} onClose={()=>{setApercu(false);document.body.style.overflow="";onRetour();}}/>}
     <div style={{marginTop:16}}><button style={S.p2} onClick={onRetour}>← Retour à la liste</button></div>
   </div>);
 
-  return(<div style={{maxWidth:"var(--lp,800px)",margin:"0 auto",paddingBottom:40}}>
+  return(<LegendesCtx.Provider value={legendes}><div style={{maxWidth:"var(--lp,800px)",margin:"0 auto",paddingBottom:40}}>
     {confirmQuitter&&<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:400,display:"flex",alignItems:"center",justifyContent:"center",padding:16}} onClick={e=>{if(e.target===e.currentTarget&&!saving)setConfirmQuitter(false);}}><div role="dialog" aria-label="Enregistrer avant de quitter" style={{background:"#fff",borderRadius:14,padding:"24px 22px",maxWidth:400,width:"100%",boxShadow:"0 8px 40px rgba(0,0,0,0.25)"}}><p style={{fontSize:17,fontWeight:700,margin:"0 0 6px"}}>Enregistrer avant de quitter ?</p><p style={{fontSize:13,color:"#6B7280",margin:"0 0 16px"}}>Des modifications de cette fiche n'ont pas été enregistrées.</p>{erreur&&<div style={{...S.alert,marginBottom:10}}>{erreur}</div>}<button disabled={saving} onClick={enregistrerEtQuitter} style={{...S.p1,width:"100%",justifyContent:"center",marginBottom:8,opacity:saving?0.6:1}}>{saving?"💾 Enregistrement…":"💾 Enregistrer et quitter"}</button><button disabled={saving} onClick={()=>{setConfirmQuitter(false);quitter();}} style={{...S.pDanger,width:"100%",marginBottom:8,opacity:saving?0.6:1}}>Quitter sans enregistrer</button><button disabled={saving} onClick={()=>setConfirmQuitter(false)} style={{...S.p2,width:"100%",justifyContent:"center"}}>Annuler, rester sur la fiche</button></div></div>}
-    {apercu&&<ApercuFiche v={v} photos={photos} statutChantier={statutChantier} commentaires={commentaires} pieces={piecesCommande} nrMap={nrMap} champsData={champsActifs} etapesData={etapesActives} onClose={()=>{setApercu(false);document.body.style.overflow="";}}/>}
+    {apercu&&<ApercuFiche v={v} photos={photosLegendees()} statutChantier={statutChantier} commentaires={commentaires} pieces={piecesCommande} nrMap={nrMap} champsData={champsActifs} etapesData={etapesActives} onClose={()=>{setApercu(false);document.body.style.overflow="";}}/>}
     {/* En-tête de la fiche : épinglé en haut (juste sous la barre de l'appli) sur PC, tablette et téléphone */}
     <div className="entete-fiche" style={{background:"#1B4F8A",color:"#fff",padding:etroit?"6px 12px":"10px 16px",position:"sticky",top:hautApp,zIndex:90,boxShadow:"0 2px 6px rgba(0,0,0,0.25)"}}>
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:etroit?6:8}}>
@@ -4601,7 +4649,9 @@ const onChange=useCallback((id,val)=>setV(p=>{
         </div>
       </div>
     </div>
-  </div>);
+  </div>
+  <FenetreLegende L={legendes} Dictee={BoutonDictee}/>
+  </LegendesCtx.Provider>);
 }
 
 
@@ -4857,6 +4907,7 @@ function FicheChantier({fiche,typeEquipementInit,seedV,techs,clients,onAddClient
   var [statutRecuperation,setStatutRecuperation]=React.useState(fiche&&fiche.statut_recuperation?fiche.statut_recuperation:"En attente");
   var [flash,setFlash]=React.useState(null);
   var [infoMat,setInfoMat]=React.useState(null);
+  var legendes=useLegendes("fiches_chantier_valeurs",ficheId);
   var [erreur,setErreur]=React.useState(null);
 
   React.useEffect(function(){
@@ -4864,7 +4915,7 @@ function FicheChantier({fiche,typeEquipementInit,seedV,techs,clients,onAddClient
     db.get("fiches_chantier_valeurs","?fiche_id=eq."+fiche.id).then(function(rows){
       if(!Array.isArray(rows))return;
       var obj={};rows.forEach(function(r){obj[r.champ_id]=r.valeur;});
-      setV(function(prev){return Object.assign({},prev,obj);});
+      setV(function(prev){return Object.assign({},prev,sansLegendes(obj));});
     });
     db.get("fiches_chantier_photos","?fiche_id=eq."+fiche.id+"&order=created_at").then(function(p){
       // la base ne garde pas l'étape d'une photo de chantier : on conserve celle connue à l'écran, sinon la photo disparaissait de son étape au premier enregistrement
@@ -4893,7 +4944,7 @@ function FicheChantier({fiche,typeEquipementInit,seedV,techs,clients,onAddClient
         var res=await db.post("fiches_chantier",Object.assign({},entete,{type_equipement:typeEquipement}));
         fid=Array.isArray(res)?res[0]&&res[0].id:res&&res.id;
         if(!fid)throw new Error("Impossible de creer la fiche");
-        setFicheId(fid);
+        setFicheId(fid);legendes.rattacher(fid);
         // photos prises avant le premier enregistrement : on les rattache maintenant à la fiche
         for(var pp of photos){
           if(pp.fiche_id)continue;
@@ -4997,7 +5048,7 @@ function FicheChantier({fiche,typeEquipementInit,seedV,techs,clients,onAddClient
   var deAff=normaliserDE(v.ch_de||"",v.ch_client);
   var cheminBase=(v.ch_client||"client").replace(/[^a-z0-9]/gi,"_")+"/"+(deAff||"de")+"/"+typeEquipement.replace(/[^a-z0-9]/gi,"_");
 
-  return(<div style={{paddingBottom:80}}>
+  return(<LegendesCtx.Provider value={legendes}><div style={{paddingBottom:80}}>
     <div style={{background:COULEUR_CHANTIER,color:"#fff",padding:largeur<600?"8px 12px":"10px 16px",position:"sticky",top:largeur<SEUIL_BARRE?52:56,zIndex:90}}>
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
         <div style={{minWidth:0,flex:largeur<600?"1 1 100%":"0 1 auto"}}>
@@ -5037,7 +5088,7 @@ function FicheChantier({fiche,typeEquipementInit,seedV,techs,clients,onAddClient
           </div>
           {(estAct||estVal)&&<div style={{padding:"14px 16px"}}>
             {rendreChamps(champs)}
-            <SectionPhotos ficheId={ficheId} cheminBase={cheminBase} etape={nom} categories={categories} photos={photos} onPhotoAdded={function(p){setPhotos(function(prev){return prev.concat([p]);});}} onPhotoRemoved={function(p){setPhotos(function(prev){return prev.filter(function(x){return x!==p;});});}} tablePhotos="fiches_chantier_photos"/>
+            <SectionPhotos ficheId={ficheId} cheminBase={cheminBase} etape={nom} categories={categories} photos={photos} onPhotoAdded={function(p){setPhotos(function(prev){return prev.concat([p]);});legendes.demander(p);}} onPhotoRemoved={function(p){setPhotos(function(prev){return prev.filter(function(x){return x!==p;});});}} tablePhotos="fiches_chantier_photos"/>
             <div style={{display:"flex",gap:8,marginTop:14}}>
               <button onClick={function(){sauvegarder(undefined);}} disabled={saving} style={{...S.p2,fontSize:13,padding:"9px 16px",flexShrink:0}}>{saving?"...":"Enregistrer"}</button>
               <button onClick={function(){sauvegarder(i);}} disabled={saving} style={{...S.p1,background:COULEUR_CHANTIER,fontSize:13,padding:"9px 16px",flex:1,justifyContent:"center"}}>{saving?"...":"Valider et continuer"}</button>
@@ -5047,7 +5098,9 @@ function FicheChantier({fiche,typeEquipementInit,seedV,techs,clients,onAddClient
       })}
       <PhotosDeLaFiche photos={photos} ficheId={ficheId} onPhotoRemoved={function(p){setPhotos(function(prev){return prev.filter(function(x){return x!==p;});});}}/>
     </div>
-  </div>);
+  </div>
+  <FenetreLegende L={legendes} Dictee={BoutonDictee}/>
+  </LegendesCtx.Provider>);
 }
 
 

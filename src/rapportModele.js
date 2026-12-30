@@ -17,6 +17,8 @@ import { estSansMoteur, valeursSansMoteur } from "./demandesFiche";
 import { appliquerChapitres, formaterValeur } from "./rapportPerso";
 import { conclusionVibrations, lignesGeMoteur } from "./vibrations";
 import { derniereSerie } from "./etuvage";
+import { annoterModele, legendesDe } from "./legendes";
+import { lignesNotes, demandeClient, idsAffiches } from "./rapportNotes";
 
 export const SOCIETE = {
   nom: "PMV Services",
@@ -145,6 +147,36 @@ export function dipConclusionDefaut(v) {
 function clean(val) { return (val || "").replace("Autre:", "").trim(); }
 function has(val) { return val !== undefined && val !== null && String(val).trim() !== ""; }
 
+// « Observations : » puis les remarques de la fiche (rapportNotes.js), dans la rubrique où elles ont leur place
+function blocNotes(notes, cles, titre) {
+  const l = [].concat(...cles.map(notes));
+  return l.length ? [{ t: "lignes", lignes: [[{ b: (titre || "Observations") + " :" }], ...l.map((s) => [s])] }] : [];
+}
+// case affichée sur la fiche (pas masquée, pas « non réalisable ») et remplie
+function caseRemplie(v, meta) {
+  const ids = idsAffiches(v, meta);
+  return (id) => has(clean(v[id])) && (!ids || ids.has(id));
+}
+const COTES = [["av", "côté commande"], ["ar", "côté opposé commande"]];
+// états relevés au démontage du moteur : portées, bobinage, rotor, ventilateur, usinage
+function etatsPortees(v, voit) {
+  const l = [];
+  COTES.forEach(([c, lib]) => {
+    if (voit("etat_flasque_" + c)) l.push(["État visuel du flasque " + lib + " : " + clean(v["etat_flasque_" + c])]);
+    if (voit("etat_arbre_" + c)) l.push(["État visuel de l'arbre " + lib + " : " + clean(v["etat_arbre_" + c])]);
+  });
+  COTES.forEach(([c, lib]) => { if (voit("usinage_" + c) && v["usinage_" + c] === "Oui") l.push(["Usinage nécessaire " + lib]); });
+  return l;
+}
+function etatsBobinage(v, voit) {
+  const l = [];
+  if (voit("etat_bobinage")) l.push(["État visuel du bobinage : " + clean(v.etat_bobinage)]);
+  if (voit("etat_rotor")) l.push(["État visuel du rotor : " + clean(v.etat_rotor)]);
+  if (voit("etat_ventilateur") && v.ventilateur_present !== "Non") l.push(["État du ventilateur de refroidissement : " + clean(v.etat_ventilateur)]);
+  return l;
+}
+const enBloc = (lignes) => (lignes.length ? [{ t: "lignes", lignes }] : []);
+
 // "CD, DN" -> "CD et DN" ; "AD, CB, DN" -> "AD, CB et DN"
 export function listeEt(texte) {
   const l = String(texte || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -192,7 +224,12 @@ function lignesAdx(v) {
     });
 }
 
+// le rapport, avec sous chaque photo le commentaire saisi à la prise de vue (legendes.js)
 export function construireRapport(v, data, photos) {
+  const meta = (photos && photos._meta) || {};
+  return annoterModele(construireSansLegendes(v, data, photos), { ...legendesDe(v), ...meta.legendes });
+}
+function construireSansLegendes(v, data, photos) {
   v = valeursSansMoteur(v || {}); data = data || {}; photos = photos || {};
   const meta = photos._meta || null;
   const ctxPerso = { v, champs: (meta && meta.champs) || {}, fiche: (meta && meta.fiche) || [] };
@@ -204,6 +241,7 @@ export function construireRapport(v, data, photos) {
   const isol = (id) => { const p = String(v[id] || "").split("_"); return p[0] ? p[0] + " " + (p[1] || "GΩ") : ""; };
   const dar = (id) => (has(v[id]) ? " avec un DAR de " + String(v[id]).trim() : "");
   const sec = sectionsActives(data);
+  const notes = lignesNotes(v, data, meta), voit = caseRemplie(v, meta);
   const fr = (d) => { try { const x = new Date(d); return isNaN(x.getTime()) ? "" : x.toLocaleDateString("fr-FR"); } catch (e) { return ""; } };
   const maintenant = new Date();
   const moisAnnee = has(data.mois_annee) ? String(data.mois_annee).trim() : String(maintenant.getMonth() + 1).padStart(2, "0") + "/" + maintenant.getFullYear();
@@ -251,6 +289,7 @@ export function construireRapport(v, data, photos) {
     ["Date de réception", v.date_entree ? fr(v.date_entree) : ""],
     ["Date de fin des travaux", v.date_fin_travaux ? fr(v.date_fin_travaux) : ""],
     ["Départ de nos ateliers", data.date_depart ? fr(data.date_depart) : ""],
+    ["Demande du client", demandeClient(v, data)],
     ["Descriptif des travaux réalisés par " + SOCIETE.nom, data.descriptif_travaux],
   ].filter((f) => has(f[1])).map((f) => ({ k: f[0], v: String(f[1]).trim() }));
 
@@ -275,6 +314,7 @@ export function construireRapport(v, data, photos) {
       b.push({ t: "sous", id: "avant.arrivee", txt: "Photo à l'arrivée du " + (typeLibre ? "matériel" : "moteur") });
       b.push({ t: "img", url: photos.vue_ensemble, taille: "grande" });
     }
+    const essai = [];
     if (sec.avant) {
       const lignes = [];
       if (num("vib_av_mms_avant")) lignes.push(["Mesure de vibration et de Ge CC : " + num("vib_av_mms_avant", "mm/s") + (num("vib_av_ge_avant") ? " " + num("vib_av_ge_avant", "Ge") : "")]);
@@ -284,12 +324,14 @@ export function construireRapport(v, data, photos) {
       const pair = [photos.skf_av_dem && { url: photos.skf_av_dem, legende: "Côté commande" }, photos.skf_ar_dem && { url: photos.skf_ar_dem, legende: "Côté opposé commande" }].filter(Boolean);
       const cVibAvant = conclusionVibrations(v, "avant", "avant entretien"); // petite conclusion : vitesse ≤ 3 mm/s, Ge ≤ 1 (2 pour un roulement NU)
       if (pair.length || lignes.length || has(data.commentaire_vibration_avant) || cVibAvant) {
-        b.push({ t: "sous", id: "avant.essai", txt: "Essai mécanique avant démontage" });
-        if (pair.length) b.push({ t: "paire", items: pair });
-        if (lignes.length) b.push({ t: "lignes", lignes });
-        if (has(data.commentaire_vibration_avant)) b.push({ t: "para", parts: [String(data.commentaire_vibration_avant).trim()] });
-        if (cVibAvant) b.push({ t: "para", parts: cVibAvant.parts });
+        essai.push({ t: "sous", id: "avant.essai", txt: "Essai mécanique avant démontage" });
+        if (pair.length) essai.push({ t: "paire", items: pair });
+        if (lignes.length) essai.push({ t: "lignes", lignes });
+        if (has(data.commentaire_vibration_avant)) essai.push({ t: "para", parts: [String(data.commentaire_vibration_avant).trim()] });
+        if (cVibAvant) essai.push({ t: "para", parts: cVibAvant.parts });
       }
+      if (essai.length) b.push(...blocNotes(notes, ["reception"], "Observations à la réception"), ...essai, ...blocNotes(notes, ["arrivee"]));
+      else b.push(...blocNotes(notes, ["reception", "arrivee"], "Observations à la réception"));
     }
     ajouter("avant", "Mesures avant entretien", b);
   }
@@ -298,10 +340,9 @@ export function construireRapport(v, data, photos) {
   if (sec.mecanique) {
     const b = [];
     const pair = [photos.stator_av && { url: photos.stator_av, legende: "Côté commande" }, photos.stator_ar && { url: photos.stator_ar, legende: "Côté opposé commande" }].filter(Boolean);
-    if (pair.length) {
-      b.push({ t: "paire", items: pair });
-      if (has(data.commentaire_demontage)) b.push({ t: "para", parts: [String(data.commentaire_demontage).trim()] });
-    }
+    if (pair.length) b.push({ t: "paire", items: pair });
+    if (has(data.commentaire_demontage)) b.push({ t: "para", parts: [String(data.commentaire_demontage).trim()] });
+    b.push(...enBloc(etatsBobinage(v, voit)), ...blocNotes(notes, ["demontage", "organe"]));
     ajouter("demontage", "Photo et observation au démontage", b);
   }
 
@@ -318,6 +359,8 @@ export function construireRapport(v, data, photos) {
     portee("La portée extérieure côté commande", "mesure_flasque_av", "verdict_flasque_av");
     portee("La portée interne côté opposé commande", "mesure_arbre_ar", "verdict_arbre_ar");
     portee("La portée extérieure côté opposé commande", "mesure_flasque_ar", "verdict_flasque_ar");
+    lignes.push(...etatsPortees(v, voit));
+    COTES.forEach(([c, lib]) => { if (voit("etat_roulement_" + c)) lignes.push(["État du roulement déposé " + lib + " : " + clean(v["etat_roulement_" + c]) + (v["roulement_" + c + "_change"] === "Oui" ? " — roulement changé" : "")]); });
     if (lignes.length) b.push({ t: "lignes", lignes });
     if (has(data.commentaire_roulements)) b.push({ t: "para", parts: [String(data.commentaire_roulements).trim()] });
     const roul = [];
@@ -343,6 +386,7 @@ export function construireRapport(v, data, photos) {
     else if (vMasse) lignes.push(["L'isolement à la masse est ", vMasse, "."]);
     lignes.push(...lignesAdx(v));
     if (lignes.length) b.push({ t: "lignes", lignes });
+    b.push(...blocNotes(notes, ["electrique"]));
     capturesAppareil(data, ctxPerso.fiche).forEach((c) => { if (c && c.url) b.push({ t: "capture", url: c.url, legende: has(c.caption) ? String(c.caption).trim() : "" }); });
     const nettoyage = v.nettoyage_hp === "Oui", etuvage = v.etuvage_stator === "Oui";
     const apres = nettoyage && etuvage ? " après nettoyage et étuvage" : nettoyage ? " après nettoyage" : etuvage ? " après étuvage" : "";
@@ -378,6 +422,7 @@ export function construireRapport(v, data, photos) {
       b.push({ t: "sous", id: "apres.conso", txt: "Mesure électrique lors des essais en rotation à vide et en charge" });
       b.push({ t: "lignes", lignes: conso });
     }
+    b.push(...blocNotes(notes, ["apres"]));
     ajouter("apres", "Mesures après entretien", b);
   }
 
@@ -389,6 +434,7 @@ export function construireRapport(v, data, photos) {
     if (vm) lignes.push(["Le moteur est ", vm, " mécaniquement"]);
     if (ve) lignes.push(["Le moteur est ", ve, " électriquement"]);
     if (lignes.length) b.push({ t: "lignes", lignes });
+    b.push(...blocNotes(notes, ["conclusion"]));
     if (data.photo_apres_url) b.push({ t: "img", url: data.photo_apres_url, taille: "petite", legende: "Le " + (typeLibre ? "matériel" : "moteur") + " après entretien" });
     if (has(data.commentaire_apres)) { b.push({ t: "sous", id: "conclusion.depart", txt: "Départ de nos ateliers" }); b.push({ t: "para", parts: [String(data.commentaire_apres).trim()] }); }
     const sign = [];
@@ -425,6 +471,7 @@ function construireRapportDip(v, data, photos, meta, ctxPerso) {
   const fr = (d) => { try { const x = new Date(d); return isNaN(x.getTime()) ? "" : x.toLocaleDateString("fr-FR"); } catch (e) { return ""; } };
   const dateRapport = data.date ? fr(data.date) : fr(maintenant);
   const de = txt("de");
+  const notes = lignesNotes(v, data, meta);
   const couverture = { titre: "Rapport de travaux" + (de ? " " + de : ""), objet: "", serie: "", cible: "", date: moisAnnee, photo: (photos && photos.dip_vue) || null };
   const identite = [
     ["Client", txt("client")],
@@ -434,15 +481,16 @@ function construireRapportDip(v, data, photos, meta, ctxPerso) {
     ["Date de réception", v.date_entree ? fr(v.date_entree) : ""],
     ["Date de fin des travaux", v.date_fin_travaux ? fr(v.date_fin_travaux) : ""],
     ["Date d'intervention", moisAnnee],
+    ["Demande du client", demandeClient(v, data)],
     ["Descriptif des travaux réalisés", data.descriptif_travaux],
   ].filter((f) => has(f[1])).map((f) => ({ k: f[0], v: String(f[1]).trim() }));
   const chapitres = [];
   const ajouter = (id, titre, blocs) => { if (blocs.length) chapitres.push({ id, titre, blocs }); };
   const photo = (cle) => (photos && photos[cle] ? [{ t: "img", url: photos[cle], taille: "mini" }] : []);
-  ajouter("ancien", "Relevé d'information du moteur à l'arrivée", photo("dip_ancien"));
+  ajouter("ancien", "Relevé d'information du moteur à l'arrivée", [...photo("dip_ancien"), ...blocNotes(notes, ["reception", "arrivee"])]);
   {
     const mesures = lignesAdx(v);
-    const b = mesures.length ? [{ t: "lignes", lignes: mesures }] : [];
+    const b = [...enBloc(mesures), ...blocNotes(notes, ["electrique"])];
     capturesAppareil(data, meta && meta.fiche).forEach((c) => { if (c && c.url) b.push({ t: "capture", url: c.url, legende: has(c.caption) ? String(c.caption).trim() : "" }); });
     ajouter("electrique", "Informations électriques", b);
   }
@@ -451,6 +499,7 @@ function construireRapportDip(v, data, photos, meta, ctxPerso) {
     const t = has(data.dip_pompe_texte) ? String(data.dip_pompe_texte).trim() : (photos && photos.dip_pompe ? DIP_POMPE_TEXTE_DEFAUT : "");
     if (t) b.push({ t: "para", parts: [t] });
     photo("dip_pompe").forEach((x) => b.push(x));
+    b.push(...blocNotes(notes, ["demontage", "organe"]));
     ajouter("pompe", "Pompe", b);
   }
   ajouter("nouveau", "Relevé d'information du nouveau moteur", photo("dip_nouveau"));
@@ -458,6 +507,7 @@ function construireRapportDip(v, data, photos, meta, ctxPerso) {
     const b = [];
     const lignes = String(has(data.dip_conclusion) ? data.dip_conclusion : "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     if (lignes.length) b.push({ t: "lignes", lignes: lignes.map((s) => [s]) });
+    b.push(...blocNotes(notes, ["apres", "conclusion"]));
     const sign = [];
     if (has(data.certifie_par)) sign.push(["Entretien certifié conforme par " + listeEt(data.certifie_par) + " le " + dateRapport]);
     if (has(data.realise_par)) sign.push(["Rapport réalisé par " + listeEt(data.realise_par) + " le " + dateRapport]);
@@ -513,6 +563,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
   const { txt, num, nm, isol, dar, fr, moisAnnee, dateRapport, verdict, nombre, virgule } = aidePompe(v, data);
   const sec = sectionsActives(data);
   const de = txt("de");
+  const notes = lignesNotes(v, data, meta, nature), voit = caseRemplie(v, meta);
   const chapitres = [];
   const ajouter = (id, titre, blocs) => { if (blocs.length) chapitres.push({ id, titre, blocs }); };
   const ligne = (lib, val) => (has(val) ? [lib + " : " + String(val).trim()] : null);
@@ -535,6 +586,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
     ["Date de réception", v.date_entree ? fr(v.date_entree) : ""],
     ["Date de fin des travaux", v.date_fin_travaux ? fr(v.date_fin_travaux) : ""],
     [dateLib, data.date_depart ? fr(data.date_depart) : ""],
+    ["Demande du client", demandeClient(v, data)],
     ["Descriptif des travaux réalisés par " + SOCIETE.nom, data.descriptif_travaux],
   ].filter((f) => has(f[1])).map((f) => ({ k: f[0], v: String(f[1]).trim() }));
 
@@ -543,7 +595,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
 
   // ── 2. Relevé d'information : moteur et pompe ──────────────────────
   {
-    const b = [...para(data.remarque_releve)];
+    const b = [...para(data.remarque_releve), ...blocNotes(notes, ["reception"], "Observations à la réception")];
     const unitePuiss = v.puissance__unite || "kW";
     const moteur = lignes(
       has(txt("marque_moteur")) || has(v.puissance) || has(v.vitesse) ? ["Moteur : " + [txt("marque_moteur"), num("puissance", unitePuiss), has(v.vitesse) ? txt("vitesse") + " tr/mn" : ""].filter(Boolean).join(" ")] : null,
@@ -553,9 +605,11 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
       if (moteur.length) b.push({ t: "lignes", lignes: moteur });
       b.push(...img("plaque_moteur"));
     }
+    // « Type de pompe : Autre » avec le modèle écrit à côté (famille_pompe = « Autre:… »)
+    const precision = String(v.famille_pompe || "").startsWith("Autre:") ? txt("famille_pompe") : "";
     const pompe = lignes(
       has(txt("marque_pompe")) ? ["Pompe : " + txt("marque_pompe")] : null,
-      ligne("Type", txt("modele_pompe")), ligne("N° de série", txt("numero_serie_pompe")), ligne("Débit nominal", txt("debit_nominal")), ligne("Pression nominale", txt("pression_nominale")),
+      ligne("Type", txt("modele_pompe")), ligne(has(v.modele_pompe) ? "Modèle" : "Type", precision), ligne("N° de série", txt("numero_serie_pompe")), ligne("Débit nominal", txt("debit_nominal")), ligne("Pression nominale", txt("pression_nominale")),
       ligne("Fluide pompé", txt("type_fluide")), ligne("Température du fluide", txt("temperature_fluide")));
     if (pompe.length || photos.plaque_pompe) {
       b.push({ t: "sous", id: "releve.pompe", txt: "Pompe" });
@@ -583,6 +637,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
     if (isol("isol_enroul_min" + serieEt)) l.push(["Isolement entre enroulements, plus petite valeur : " + isol("isol_enroul_min" + serieEt) + dar("isol_enroul_min" + serieEt + "_dar")]);
     l.push(...lignesAdx(v));
     if (l.length) b.push({ t: "lignes", lignes: l });
+    b.push(...blocNotes(notes, ["electrique"]));
     capturesAppareil(data, meta && meta.fiche).forEach((c) => { if (c && c.url) b.push({ t: "capture", url: c.url, legende: has(c.caption) ? String(c.caption).trim() : "" }); });
     const nettoyage = v.nettoyage_hp === "Oui" || v.nettoyage_hp_m === "Oui", etuvage = v.etuvage_stator === "Oui" || v.etuvage_stator_m === "Oui";
     const apres = nettoyage && etuvage ? " après nettoyage et étuvage" : nettoyage ? " après nettoyage" : etuvage ? " après étuvage" : "";
@@ -615,6 +670,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
         b.push(...para(data.commentaire_vibration_avant));
         if (c) b.push({ t: "para", parts: c.parts });
       }
+      b.push(...blocNotes(notes, ["arrivee"]));
     }
     if (sec.mecanique) {
       // moteur : portées, roulements, état des roulements déposés
@@ -629,12 +685,15 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
       const etat = (id, chg, lib) => { if (!has(v[id])) return; m.push(["État du roulement déposé " + lib + " : " + clean(v[id]) + (v[chg] === "Oui" ? " — roulement changé" : "")]); };
       etat("etat_roulement_av", "roulement_av_change", "côté commande");
       etat("etat_roulement_ar", "roulement_ar_change", "côté opposé commande");
-      if (m.length || has(data.commentaire_roulements) || photos.stator_av || photos.stator_ar) {
+      if (!estSansMoteur(v)) m.push(...etatsPortees(v, voit), ...etatsBobinage(v, voit));
+      const nm2 = blocNotes(notes, ["demontage"]);
+      if (m.length || nm2.length || has(data.commentaire_roulements) || has(data.commentaire_demontage) || photos.stator_av || photos.stator_ar) {
         b.push({ t: "sous", id: "mecanique.moteur", txt: "Partie mécanique du moteur" });
         if (m.length) b.push({ t: "lignes", lignes: m });
         b.push(...para(data.commentaire_roulements));
         b.push(...paire(["stator_av", "Côté commande"], ["stator_ar", "Côté opposé commande"]));
         b.push(...para(data.commentaire_demontage));
+        b.push(...nm2);
       }
       // pompe : partie hydraulique
       const h = [];
@@ -647,7 +706,12 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
         if (v["roulement_" + c + "_p_present"] === "Non" || !has(v["type_roulement_" + c + "_p"])) return;
         h.push(["Roulement " + lib + " de la pompe : " + clean(v["type_roulement_" + c + "_p"]) + (has(v["etat_roulement_" + c + "_p"]) ? " — état " + clean(v["etat_roulement_" + c + "_p"]) : "") + (v["roulement_" + c + "_p_change"] === "Oui" ? " — changé" : "")]);
       });
-      if (h.length) { b.push({ t: "sous", id: "mecanique.hydraulique", txt: "Partie hydraulique" }); b.push({ t: "lignes", lignes: h }); }
+      [["av", "avant"], ["ar", "arrière"]].forEach(([c, lib]) => {
+        if (voit("etat_flasque_" + c + "_p")) h.push(["État visuel du flasque " + lib + " de la pompe : " + clean(v["etat_flasque_" + c + "_p"])]);
+        if (voit("etat_arbre_" + c + "_p")) h.push(["État visuel de l'arbre " + lib + " de la pompe : " + clean(v["etat_arbre_" + c + "_p"])]);
+      });
+      const no = blocNotes(notes, ["organe"]);
+      if (h.length || no.length) b.push({ t: "sous", id: "mecanique.hydraulique", txt: "Partie hydraulique" }, ...enBloc(h), ...no);
     }
     ajouter("mecanique", "Rapport mécanique", b);
   }
@@ -682,6 +746,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
     if (ppg.length) ens.push(["Pompe — mesure d'accélération " + ppg.join(", ")]);
     const sm = estSansMoteur(v), ensemble = sm ? "pompe" : "moteur + pompe", legende = sm ? "Pompe" : "Moteur + pompe";
     const cEns = conclusionVibrations(v, "apres", "après entretien (" + ensemble + ")");
+    const na = blocNotes(notes, ["apres"]);
     if (has(data.ensemble_libre)) { const e = String(data.ensemble_libre).trim(); ens.push([/^l['’]ensemble/i.test(e) ? e : "L'ensemble est " + e + (/[.!]$/.test(e) ? "" : ".")]); }
     if (ens.length || photos.skf_av_rem || photos.skf_ar_rem || cEns) {
       b.push({ t: "sous", id: "apres.ensemble", txt: "Essai en rotation — " + ensemble });
@@ -689,6 +754,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
       b.push(...paire(["skf_av_rem", legende + " — côté commande"], ["skf_ar_rem", legende + " — côté opposé commande"]));
       if (cEns) b.push({ t: "para", parts: cEns.parts });
     }
+    b.push(...na);
     ajouter("apres", "Niveau global de vibration relevé après entretien", b);
   }
 
@@ -751,6 +817,7 @@ function construireRapportPompe(v, data, photos, meta, ctxPerso) {
     if (l.length) b.push({ t: "lignes", lignes: l });
     const libres = String(has(data.conclusion_pompe) ? data.conclusion_pompe : "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     if (libres.length) b.push({ t: "lignes", lignes: libres.map((s) => [s]), espace: true });
+    b.push(...blocNotes(notes, ["conclusion"]));
     const preco = String(data.preconisation || "");
     const phrasePreco = { "Entretien préconisé": "Nous préconisons un entretien de la pompe.", "Entretien non préconisé": "En raison des problèmes et non-conformités observés, nous ne préconisons pas d'entretien.", "Remplacement préconisé": "Nous préconisons le remplacement de la pompe." }[preco] || (preco.indexOf("Autre:") === 0 ? clean(preco) : "");
     if (phrasePreco) b.push({ t: "para", parts: [{ b: phrasePreco }] });
@@ -792,6 +859,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
   const seul = estVentilateurSeul(v);
   const moteurNeuf = !seul && (v.moteur_neuf === "Oui" || v.moteur_neuf_debut === "Oui");
   const { txt, num, nm, isol, dar, fr, moisAnnee, dateRapport, verdict } = aidePompe(v, data);
+  const notes = lignesNotes(v, data, meta, expertise ? "expertise" : "entretien"), voit = caseRemplie(v, meta);
   const sec = sectionsActives(data);
   const de = txt("de");
   const chapitres = [];
@@ -823,6 +891,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
     ["Date de réception", v.date_entree ? fr(v.date_entree) : ""],
     ["Date de fin des travaux", v.date_fin_travaux ? fr(v.date_fin_travaux) : ""],
     [expertise ? "Date d'intervention" : "Date de mise à disposition en agence", data.date_depart ? fr(data.date_depart) : ""],
+    ["Demande du client", demandeClient(v, data)],
     ["Descriptif des travaux réalisés par " + SOCIETE.nom, data.descriptif_travaux],
   ].filter((f) => has(f[1])).map((f) => ({ k: f[0], v: String(f[1]).trim() }));
 
@@ -832,7 +901,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
   const typeChoisi = String(v.type_ventilateur || "");
   const helice = typeChoisi === "Hélicoïde", tangentiel = typeChoisi === "Tangentiel", turbine = !helice && !tangentiel;
   if (sec.releve) {
-    const b = [...para(data.remarque_releve)];
+    const b = [...para(data.remarque_releve), ...blocNotes(notes, ["reception"], "Observations à la réception")];
     const fiche = lignes(
       ligne("Type", txt("type_ventilateur")),
       ligne("Entraînement", txt("entrainement")),
@@ -880,7 +949,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
       if (s && isol("isol_enroul_min_m" + s)) l.push([lib + ", isolement entre enroulements, plus petite valeur : " + isol("isol_enroul_min_m" + s) + dar("isol_enroul_min_m" + s + "_dar")]);
     }
     l.push(...lignesAdx(v));
-    const b = enLignes(l);
+    const b = [...enLignes(l), ...blocNotes(notes, ["electrique"])];
     capturesAppareil(data, meta.fiche).forEach((c) => { if (c && c.url) b.push({ t: "capture", url: c.url, legende: has(c.caption) ? String(c.caption).trim() : "" }); });
     ajouter("electrique", "Informations électriques", b);
   }
@@ -914,6 +983,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
       rubrique(b, "arrivee.moteur", "Moteur à l'arrivée", [...enLignes(m), ...paire(["skf_av_dem", "Moteur — côté commande"], ["skf_ar_dem", "Moteur — côté opposé commande"])]);
     }
     b.push(...para(data.commentaire_vibration_avant));
+    b.push(...blocNotes(notes, ["arrivee"]));
     // ventilateur seul : des mesures de moteur restées dans la fiche ne comptent pas
     const mesures = seul ? Object.fromEntries(Object.entries(v).filter(([k]) => !/^vib_(av|ar)_/.test(k))) : v;
     const c = conclusionVibrations(mesures, "avant", expertise ? "à l'arrivée" : "avant entretien");
@@ -971,7 +1041,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
       const it = cles.slice(i, i + 2).map((k) => ({ url: photos[k], legende: "" }));
       demontage.push(it.length === 2 ? { t: "paire", items: it } : { t: "img", url: it[0].url, taille: "moyenne" });
     }
-    rubrique(b, "mecanique.ventilateur", "Partie ventilation", [...enLignes(f), ...demontage]);
+    rubrique(b, "mecanique.ventilateur", "Partie ventilation", [...enLignes(f), ...demontage, ...blocNotes(notes, seul ? ["demontage", "organe"] : ["organe"])]);
     if (!seul) {
       const m = [];
       if (moteurNeuf) {
@@ -988,10 +1058,12 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
         [["av", "côté commande"], ["ar", "côté opposé commande"]].forEach(([c, lib]) => {
           if (has(v["etat_roulement_" + c])) m.push(["État du roulement déposé " + lib + " : " + txt("etat_roulement_" + c) + (v["roulement_" + c + "_change"] === "Oui" ? " — roulement changé" : "")]);
         });
+        m.push(...etatsPortees(v, voit), ...etatsBobinage(v, voit));
       }
       rubrique(b, "mecanique.moteur", "Partie mécanique du moteur", [...enLignes(m), ...para(data.commentaire_roulements),
         ...paire(["stator_av", "Côté commande"], ["stator_ar", "Côté opposé commande"]),
-        ...paire(["vent_roul_av", "Roulement côté commande"], ["vent_roul_ar", "Roulement côté opposé commande"])]);
+        ...paire(["vent_roul_av", "Roulement côté commande"], ["vent_roul_ar", "Roulement côté opposé commande"]),
+        ...blocNotes(notes, ["demontage"])]);
     }
     b.push(...para(data.commentaire_demontage));
     ajouter("mecanique", "Démontage et partie mécanique", b);
@@ -1025,6 +1097,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
     const mesures = seul ? Object.fromEntries(Object.entries(v).filter(([k]) => !/^vib_(av|ar)_/.test(k))) : v;
     const c = conclusionVibrations(mesures, "apres", "après entretien");
     if (c) b.push({ t: "para", parts: c.parts });
+    b.push(...blocNotes(notes, ["apres"]));
     b.push(...img("vent_fini"));
     ajouter("apres", "Relevé après entretien", b);
   }
@@ -1044,6 +1117,7 @@ function construireRapportVentilateur(v, data, photos, meta, ctxPerso) {
     const parLigne = (t) => String(has(t) ? t : "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((s) => [s]);
     const libres = parLigne(data.conclusion_ventilateur);
     if (libres.length) b.push({ t: "lignes", lignes: libres, espace: true });
+    b.push(...blocNotes(notes, ["conclusion"]));
     rubrique(b, "conclusion.travaux", expertise ? "Travaux préconisés" : "Travaux réalisés", enLignes(parLigne(data.travaux_rapport)));
     const preco = String(data.preconisation || "");
     const phrasePreco = { "Entretien préconisé": "Nous préconisons un entretien du ventilateur.", "Entretien non préconisé": "En raison des problèmes et non-conformités observés, nous ne préconisons pas d'entretien.", "Remplacement préconisé": "Nous préconisons le remplacement du ventilateur." }[preco] || (preco.indexOf("Autre:") === 0 ? clean(preco) : "");

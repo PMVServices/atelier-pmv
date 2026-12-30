@@ -1,6 +1,7 @@
 // Rapport client « cheminée de freinage » (PMV Rail). Même principe que le rapport moteur (rapportModele.js) : le CONTENU est construit ici,
 // une seule fois, puis mis en page par rapportLivretDocx.js (Word) et rapportLivretHtml.js (aperçu / PDF). Les deux versions disent donc la même chose.
-// Modèles : « rapport DV0040 » (cheminée IMATEQ) et « rapport DV0044 » (cheminée SNCF). Rien n'y est ajouté : chaque ligne vient d'un de ces deux rapports.
+// Modèles : « rapport DV0040 » (cheminée IMATEQ) et « rapport DV0044 » (cheminée SNCF). Chaque ligne vient d'un de ces deux rapports ;
+// s'y ajoutent les observations et remarques de la fiche (« Observations : », rapportNotes.js, demande du 30/12/2026).
 //
 // Un rapport = { de, couverture, societe, identite[], descriptif, sommaire[], blocs[], legende[] } ; un bloc est l'un de :
 //   { t:"h1"|"h2", txt, toc?, leger?, saut? }     titre (h2 « leger » : texte normal repris au sommaire)
@@ -15,6 +16,8 @@ import {ISOLATEURS_SNCF_PAR_CHEMINEE} from "./railClients";
 import {listeEt} from "./rapportModele";
 import {configDuType} from "./configRapports";
 import {appliquerLivret, creerTextes} from "./rapportPerso";
+import {lignesNotes, demandeClient} from "./rapportNotes";
+import {annoterModele, legendesDe} from "./legendes";
 
 export const ANCRES_CHEMINEE=[
   {id:"couv_titre",titre:"Couverture : titre",niveau:0,kind:"page",texte:"Livret de rapport d'intervention"},
@@ -35,6 +38,7 @@ export const ANCRES_CHEMINEE=[
   {id:"id.contact",titre:"Ligne : Contact",niveau:0,kind:"ligne",texte:"Contact :"},
   {id:"id.dispo",titre:"Ligne : Date de mise à disposition",niveau:0,kind:"ligne",texte:"Date de mise à disposition :"},
   {id:"id.site",titre:"Ligne : Site de livraison",niveau:0,kind:"ligne",texte:"Site de livraison :"},
+  {id:"id.demande",titre:"Ligne : Demande du client",niveau:0,kind:"ligne",texte:"Demande du client :"},
   {id:"descr_titre",titre:"Page d'identification : titre du descriptif",niveau:0,kind:"page",texte:"Descriptif des travaux réalisés par PMV Services :"},
   {id:"som_titre",titre:"Sommaire : titre",niveau:0,kind:"page",texte:"Sommaire :"},
   {id:"leg_titre",titre:"Légende des couleurs : titre",niveau:0,kind:"page",texte:"Légende des couleurs :"},
@@ -220,7 +224,12 @@ export function resoudrePhotosCheminee(photosFiche,data){
   return out;
 }
 
+// le rapport, avec sous chaque photo le commentaire saisi à la prise de vue (legendes.js)
 export function construireRapportCheminee(v,data,photos){
+  const meta=(photos&&photos._meta)||{};
+  return annoterModele(construireSansLegendes(v,data,photos),{...legendesDe(v),...meta.legendes});
+}
+function construireSansLegendes(v,data,photos){
   v=v||{};data=data||{};photos=photos||{};
   // photos._meta (ajouté par les pages de rapport, jamais enregistré) : voir rapportModele.js ; sans lui, aucune personnalisation
   const meta=photos._meta||null;
@@ -271,6 +280,7 @@ export function construireRapportCheminee(v,data,photos){
     {id:"id.contact",def:"Contact :",brut:contact},
     {id:"id.dispo",def:"Date de mise à disposition :",brut:moisAnneeDe(v.date_mise_dispo)},
     {id:"id.site",def:"Site de livraison :",brut:txt("site_livraison")},
+    {id:"id.demande",def:"Demande du client :",brut:demandeClient(v,data)},
   ];
   const identite=lignesIdentite.filter(l=>has(l.brut)).map(l=>{
     const valeur=String(l.fmt?l.fmt():l.brut).trim();
@@ -287,6 +297,9 @@ export function construireRapportCheminee(v,data,photos){
   const img=(url,w,h)=>{if(url)poser({t:"img",url,w,h});};
   const rang=(urls,h)=>{const items=urls.filter(Boolean).map(u=>({url:u}));if(items.length)poser({t:"rang",items,h});};
   const tab=o=>poser({t:"table",...o});
+  // observations et remarques de la fiche, à la place qui correspond à leur étape
+  const notes=lignesNotes(v,data,meta);
+  const observations=(...cles)=>{const l=[].concat(...cles.map(notes));if(l.length)lignes([[{bu:T("obs_titre","Observations :")}],...l.map(x=>[x])],{apres:true});};
 
   // ── 1. palettisation, déballage, identification, démontage ────────
   h1("palettisation","Contrôle visuel de la palettisation à la réception",{saut:true});
@@ -297,6 +310,7 @@ export function construireRapportCheminee(v,data,photos){
   const defautsTexte=noms(d("defauts_texte"));
   if(defautsTexte.length)lignes(defautsTexte);else para(T("aucun_defaut","-Aucun défaut"));
   rang(photos.defauts||[],7);
+  observations("reception");
 
   h2("releve","Relevé des informations, identification et numéros de série :",{toc:true});
   const resType=d("res_type"),resNum=d("res_numero");
@@ -340,6 +354,7 @@ export function construireRapportCheminee(v,data,photos){
     if(apres)l.push([T("stat_apres","Mesure d'isolement moteur après étuvage : {isolement}/1000V",{isolement:apres})+dar("isol_masse_dar_ap")]);
     if(l.length){h2("statique","Mesure électrique statique :",{toc:true});lignes(l,{id:"statique"});}
   }
+  observations("electrique");
   if(has(v.champ_magnetique)){h2("champ_magnetique","Mesure de champ magnétique :",{toc:true});para(String(v.champ_magnetique).trim(),{id:"champ_magnetique"});}
   if(photos.adx_pv){h2("adx_pv","Mesure électrique statique en PV :",{toc:true});poser({t:"capture",url:photos.adx_pv,h:17});}
   if(photos.adx_gv){h2("adx_gv","Mesure électrique statique en GV :",{toc:true});poser({t:"capture",url:photos.adx_gv,h:17});}
@@ -357,6 +372,7 @@ export function construireRapportCheminee(v,data,photos){
     const vpv=num("tvib_pv_mms","mm/s"),vgv=num("tvib_gv_mms","mm/s");
     if(vpv||vgv)lignes([...(vpv?[[{bu:T("lbl_pv","Petite vitesse :")}],[T("vib_pv_ligne","Mesure de vibration : {valeur},",{valeur:vpv})]]:[]),...(vgv?[[{bu:T("lbl_gv","Grande vitesse :")}],[T("vib_gv_ligne","Mesure de vibration : {valeur}",{valeur:vgv})]]:[])],{apres:true});
   }
+  observations("arrivee");
   if(has(v.diam_arbre_av)||has(v.diam_arbre_ar)||has(v.diam_flasque_av)||has(v.diam_flasque_ar)){
     lignes([[{bu:T("portees_titre","Portées Moteurs :")}],
       [T("portees_int","Etat des portées intérieures de roulement (portée d'arbre)")],
@@ -373,6 +389,7 @@ export function construireRapportCheminee(v,data,photos){
   if(d("etat_rou_av")||d("etat_rou_ar")){
     lignes([[{bu:T("roul_etat_titre","Etat des roulements déposés :")}],...(d("etat_rou_av")?[[T("cote_commande","Côté commande : ")+d("etat_rou_av")+"."]]:[]),...(d("etat_rou_ar")?[[T("cote_oppose","Côté opposé commande : ")+d("etat_rou_ar")+"."]]:[])]);
   }
+  observations("demontage","organe");
   {
     const pv=num("tvib_pv_mms_ap","mm/s"),gv=num("tvib_gv_mms_ap","mm/s"),apv=ampere("tint_pv_ap"),agv=ampere("tint_gv_ap");
     if(pv||gv||apv||agv){
@@ -384,6 +401,7 @@ export function construireRapportCheminee(v,data,photos){
       if(apv||agv)lignes([...(apv?[[{bu:T("lbl_pv_sans","Petite vitesse")},T("amp_pv_ap"," :      {valeur}",{valeur:apv})]]:[]),...(agv?[[{bu:T("lbl_gv_sans","Grande vitesse")},T("amp_gv_ap"," :   {valeur}",{valeur:agv})]]:[])]);
     }
   }
+  observations("apres");
   if(d("conclusion_moteur")||estVerdict(d("verdict_moteur"))){
     h2("conclusion_moteur","Conclusion moteur :",{toc:true});
     if(d("conclusion_moteur"))lignes(noms(d("conclusion_moteur")));
@@ -487,6 +505,7 @@ export function construireRapportCheminee(v,data,photos){
   }
   if(v.deflecteur==="Fourni par le client"||v.deflecteur==="Manquant")para([{rouge:T("attention_defl","Attention , Nous n'avons plus de déflecteur d'air ( fourni par vos soins )")}]);
   if(d("attention_rouge"))noms(d("attention_rouge")).forEach(t=>para([{rouge:t}]));
+  observations("conclusion");
   const depart=photos.depart||[];
   if(depart.length||d("transport_texte")||photos.transport){
     const debutDepart=blocs.length;

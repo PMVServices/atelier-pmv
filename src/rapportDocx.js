@@ -235,7 +235,7 @@ export async function genRapportDocx(v, data, photos) {
   if (M.couverture.objet) couv.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 80 }, children: [run(M.couverture.objet, { bold: true, size: 36, color: BLEU })] }));
   if (M.couverture.serie) couv.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 80 }, children: [run(M.couverture.serie, { size: 26, color: GRIS })] }));
   if (M.couverture.cible) couv.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 0 }, children: [run(M.couverture.cible, { size: 24, color: TEXTE })] }));
-  if (photoCouv) couv.push(imageParagraph(photoCouv, cm(11), cm(8.5)));
+  if (photoCouv) couv.push(imageParagraph(photoCouv, cm(11), cm(8.5), { legende: M.couverture.legende }), ...(M.couverture.legende ? [legende(M.couverture.legende)] : []));
   couv.push(new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: photoCouv ? 500 : 1500, after: 0 }, children: [run(M.couverture.date, { size: 88, color: "1F2937" })] }));
 
   // ── 2. identification + sommaire ──

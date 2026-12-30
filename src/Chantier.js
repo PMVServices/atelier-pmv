@@ -4,6 +4,7 @@ import {db} from "./supabase";
 import {normaliserNumero} from "./railClients";
 import {genHtml, afficherApercu, telechargerZip} from "./pdfUtils";
 import {useDepotImages, styleDepot, CroixPhoto, supprimerPhotoEnBase, supprimerPhotosDeFiche, ConfirmerSuppressionPhoto, SourcesPhoto, Visionneuse} from "./Photos";
+import {LegendesCtx, useLegendes, FenetreLegende} from "./LegendesPhotos";
 
 // Fiche chantier : liste en dossiers (client > N° DE > lieu) comme la fiche atelier, mais dans une autre couleur
 // (vert pétrole) pour ne jamais confondre les deux. Le formulaire lui-même (FicheChantier) reste dans App.js.
@@ -83,7 +84,7 @@ function GrillePhotos({photos,onSupprimer,taille=72}){
         {p.categorie_nom&&<div style={{position:"absolute",bottom:0,left:0,right:0,background:"rgba(0,0,0,0.6)",color:"#fff",fontSize:8,padding:"2px 3px",borderRadius:"0 0 6px 6px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.categorie_nom}</div>}
       </div>))}
     </div>
-    {vue!==null&&<Visionneuse photos={photos} index={vue} onIndex={setVue} onFermer={()=>setVue(null)}/>}
+    {vue!==null&&<Visionneuse photos={photos} index={vue} onIndex={setVue} onFermer={()=>setVue(null)} lecture={!onSupprimer}/>}
   </>);
 }
 // Bas de la fiche chantier : toutes ses photos, quelle que soit l'étape (la base ne garde pas l'étape d'une photo de chantier)
@@ -114,6 +115,7 @@ function ChFicheItem({f,categories,champsPour,etapes,onOuvrir,onDupliquer,onMaj,
   const [confP,setConfP]=useState(false);const [confF,setConfF]=useState(false);
   const [photoASuppr,setPhotoASuppr]=useState(null);const [supprEnCours,setSupprEnCours]=useState(false);
   const [survolDepot,depotProps]=useDepotImages(fs=>deposerPhotos(fs));
+  const legendes=useLegendes("fiches_chantier_valeurs",ouvert?f.id:null);
   const recup=f.statut_recuperation==="Récupéré";
   const type=f.type_equipement||"Autre";
   const de=normaliserDE(f.de,f.client);
@@ -148,6 +150,7 @@ function ChFicheItem({f,categories,champsPour,etapes,onOuvrir,onDupliquer,onMaj,
     const rec=await db.post("fiches_chantier_photos",{fiche_id:f.id,storage_path:path,nom_fichier:file.name,categorie_nom:cat});
     if(!(rec&&rec[0])){await db.deleteFile(path);throw new Error("La photo n'a pas pu être rattachée à la fiche.");}
     setPhotos(prev=>[...(prev||[]),{...rec[0],url:db.photoUrl(path)}]);
+    legendes.demander({...rec[0],url:db.photoUrl(path)});
   }
   async function deposerPhotos(fs){
     if(!ajout||!cat){setErreur("Ouvrez « Ajouter photo », choisissez une catégorie, puis ajoutez la photo.");return;}
@@ -179,7 +182,7 @@ function ChFicheItem({f,categories,champsPour,etapes,onOuvrir,onDupliquer,onMaj,
     try{await db.patch("fiches_chantier","?id=eq."+f.id,{statut_recuperation:nouveau});onMaj(f.id,{statut_recuperation:nouveau});}catch(e){echec(e);}
   }
 
-  return(<div style={{marginLeft:20,marginBottom:6,borderLeft:"2px solid "+TEINTE.bord,paddingLeft:12}}>
+  return(<LegendesCtx.Provider value={legendes}><div style={{marginLeft:20,marginBottom:6,borderLeft:"2px solid "+TEINTE.bord,paddingLeft:12}}>
     <div style={{display:"flex",alignItems:"center",gap:8,cursor:"pointer",padding:"8px 10px",background:"#fff",borderRadius:8,border:"1px solid #E2E6EA"}} onClick={ouvrirBloc}>
       <span style={{fontSize:15}}>{ouvert?"📂":"📁"}</span>
       <div style={{flex:1,minWidth:0}}>
@@ -225,7 +228,9 @@ function ChFicheItem({f,categories,champsPour,etapes,onOuvrir,onDupliquer,onMaj,
       {photos&&photos.length>0&&<GrillePhotos photos={photos} onSupprimer={lecture?null:setPhotoASuppr}/>}
       {photos&&photos.length===0&&<div style={{fontSize:12,color:"#9CA3AF",textAlign:"center",padding:8}}>Aucune photo</div>}
     </div>}
-  </div>);
+  </div>
+  <FenetreLegende L={legendes}/>
+  </LegendesCtx.Provider>);
 }
 
 function ChDossierDE({de,fiches,...reste}){

@@ -1,4 +1,5 @@
 import {construireRapport, BANDE} from "./rapportModele";
+import {legendesDe, cheminPhoto} from "./legendes";
 import {valeursSansMoteur} from "./demandesFiche";
 import {controlePortee} from "./tolerances";
 import {EDITION_CSS, EDITION_SCRIPT} from "./editionApercu";
@@ -126,7 +127,8 @@ export function genHtml(v,photos,sc,comm,pieces,nrMap,champsData,etapesData,opts
   var ph=photos.filter(function(p){return p.url&&!etapesNR[p.etape];});
   if(ph.length>0){
     html+="<p style='font-weight:bold;margin:8px 0 4px;'>Photos ("+ph.length+")</p><div class='pg'>";
-    ph.forEach(function(p){html+="<div class='pi'><img src='"+p.url+"' crossorigin='anonymous'/><p>"+(p.categorie_nom||p.nom_fichier||"")+"</p></div>";});
+    var legendes=legendesDe(v); // commentaire de chaque photo, sous son nom (legendes.js)
+    ph.forEach(function(p){var l=p.legende||legendes[cheminPhoto(p)]||"";html+="<div class='pi'><img src='"+p.url+"' crossorigin='anonymous'/><p>"+(p.categorie_nom||p.nom_fichier||"")+"</p>"+(l?"<p style='color:#111827;white-space:pre-wrap;overflow-wrap:anywhere;'>"+esc(l)+"</p>":"")+"</div>";});
     html+="</div>";
   }
 
@@ -312,6 +314,7 @@ export function genRapportHtml(v,data,photos,images,opts){
   ".cover.avecphoto .titre{top:58mm;}"+
   ".cover .photo{position:absolute;left:0;right:0;top:88mm;text-align:center;}"+
   ".cover .photo img{max-width:130mm;max-height:100mm;}"+
+  ".cover .photo .leg{font-size:9pt;font-style:italic;color:#6B7280;margin:2mm 30mm 0;overflow-wrap:anywhere;}"+
   ".cover .titre .t1{font-size:26pt;font-weight:700;}"+
   ".cover .titre .t2{font-size:18pt;font-weight:700;color:#1B4F8A;margin-top:3mm;}"+
   ".cover .titre .t3{font-size:13pt;color:#6B7280;margin-top:2mm;}"+
@@ -344,7 +347,7 @@ export function genRapportHtml(v,data,photos,images,opts){
 
   // Page de garde
   var svg="<svg viewBox='0 0 "+BANDE.w+" "+BANDE.h+"' preserveAspectRatio='none'>"+BANDE.formes.map(function(f){return "<polygon points='"+f.pts.map(function(p){return p[0]+","+p[1];}).join(" ")+"' fill='"+f.fill+"'/>";}).join("")+"</svg>";
-  html+="<section class='cover"+(M.couverture.photo?" avecphoto":"")+"'><img class='logo' src='"+LOGO_B64+"'/>"+svg+"<div class='titre'><div class='t1'>"+esc(M.couverture.titre)+"</div>"+(M.couverture.objet?"<div class='t2'>"+esc(M.couverture.objet)+"</div>":"")+(M.couverture.serie?"<div class='t3'>"+esc(M.couverture.serie)+"</div>":"")+(M.couverture.cible?"<div class='t4'>"+esc(M.couverture.cible)+"</div>":"")+"</div>"+(M.couverture.photo?"<div class='photo'><img src='"+esc(images[M.couverture.photo]||M.couverture.photo)+"' crossorigin='anonymous'/></div>":"")+"<div class='date'>"+esc(M.couverture.date)+"</div></section>";
+  html+="<section class='cover"+(M.couverture.photo?" avecphoto":"")+"'><img class='logo' src='"+LOGO_B64+"'/>"+svg+"<div class='titre'><div class='t1'>"+esc(M.couverture.titre)+"</div>"+(M.couverture.objet?"<div class='t2'>"+esc(M.couverture.objet)+"</div>":"")+(M.couverture.serie?"<div class='t3'>"+esc(M.couverture.serie)+"</div>":"")+(M.couverture.cible?"<div class='t4'>"+esc(M.couverture.cible)+"</div>":"")+"</div>"+(M.couverture.photo?"<div class='photo'><img src='"+esc(images[M.couverture.photo]||M.couverture.photo)+"' crossorigin='anonymous'/>"+(M.couverture.legende?"<div class='leg'>"+esc(M.couverture.legende)+"</div>":"")+"</div>":"")+"<div class='date'>"+esc(M.couverture.date)+"</div></section>";
 
   // Identification + sommaire
   var s=M.societe;

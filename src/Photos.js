@@ -1,10 +1,17 @@
 // Photos des fiches : dépôt par glisser-déposer, petite croix de suppression, suppression en base.
 // Partagé par App.js (fiche atelier, fiche chantier, liste atelier) et Chantier.js (liste chantier).
-import React, {useState, useRef, useEffect} from "react";
+import React, {useState, useRef, useEffect, useContext} from "react";
 import {createPortal} from "react-dom";
 import {db, SUPA_URL, SUPA_KEY} from "./supabase";
+import {LegendesCtx} from "./LegendesPhotos";
+import {PREFIXE_LEGENDE, cheminPhoto} from "./legendes";
 
 const ENTETES={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY};
+// commentaires des photos (legendes.js) : rangés avec les valeurs de la fiche ; une suppression ratée n'empêche pas celle de la photo
+const tableValeurs=table=>(table==="fiches_chantier_photos"?"fiches_chantier_valeurs":"fiche_valeurs");
+async function effacerLegendes(table,ficheId,filtre){
+  try{await fetch(SUPA_URL+"/rest/v1/"+tableValeurs(table)+"?fiche_id=eq."+ficheId+"&champ_id="+filtre,{method:"DELETE",headers:ENTETES});}catch(e){/* sans effet */}
+}
 
 // vrai sur un ordinateur avec souris (le glisser-déposer n'a pas de sens sur tablette/téléphone)
 export function avecSouris(){
@@ -48,6 +55,7 @@ export async function supprimerPhotoEnBase(p,table,ficheId){
   if(ficheId){
     const r=await fetch(SUPA_URL+"/rest/v1/"+table+"?fiche_id=eq."+ficheId+"&storage_path=eq."+chemin,{method:"DELETE",headers:ENTETES});
     if(!r.ok)throw new Error("La photo n'a pas pu être retirée de la fiche (connexion ?).");
+    await effacerLegendes(table,ficheId,"eq."+encodeURIComponent(PREFIXE_LEGENDE+cheminPhoto(p)));
   }
   const r=await fetch(SUPA_URL+"/rest/v1/"+table+"?select=id&storage_path=eq."+chemin,{headers:ENTETES});
   if(r.ok){
@@ -67,6 +75,8 @@ export async function supprimerPhotosDeFiche(table,ficheId){
   const chemins=[...new Set(lignes.map(l=>l.storage_path).filter(Boolean))];
   const r1=await fetch(SUPA_URL+"/rest/v1/"+table+"?fiche_id=eq."+ficheId,{method:"DELETE",headers:ENTETES});
   if(!r1.ok)throw new Error("Les photos n'ont pas pu être retirées de la fiche (connexion ?).");
+  // commentaires des seules photos retirées (ceux des photos ajoutées sur la page du rapport restent)
+  for(let i=0;i<chemins.length;i+=20)await effacerLegendes(table,ficheId,"in.("+chemins.slice(i,i+20).map(c=>encodeURIComponent('"'+PREFIXE_LEGENDE+cheminPhoto({storage_path:c})+'"')).join(",")+")");
   let fichiers=0;
   for(const chemin of chemins){
     const r=await fetch(SUPA_URL+"/rest/v1/"+table+"?select=id&storage_path=eq."+encodeURIComponent(chemin),{headers:ENTETES});
@@ -78,12 +88,14 @@ export async function supprimerPhotosDeFiche(table,ficheId){
 }
 
 // Photo en grand, par-dessus la page : croix pour fermer (ou Échap, ou un clic à côté), flèches ou glissement du doigt pour passer aux autres.
-export function Visionneuse({photos,index,onIndex,onFermer}){
+export function Visionneuse({photos,index,onIndex,onFermer,lecture=false}){
   const departX=useRef(null);
   const n=photos.length;const i=Math.min(index,n-1);const p=photos[i];
+  const L=useContext(LegendesCtx); // commentaire de la photo (absent des pages qui n'en ont pas)
   const aller=d=>{if(n>1)onIndex((i+d+n)%n);};
   useEffect(()=>{
-    const touche=e=>{if(e.key==="Escape")onFermer();else if(e.key==="ArrowLeft")aller(-1);else if(e.key==="ArrowRight")aller(1);};
+    const touche=e=>{if(L&&L.file.length)return; // fenêtre du commentaire ouverte par-dessus : le clavier est pour elle
+      if(e.key==="Escape")onFermer();else if(e.key==="ArrowLeft")aller(-1);else if(e.key==="ArrowRight")aller(1);};
     window.addEventListener("keydown",touche);
     return()=>window.removeEventListener("keydown",touche);
   });
@@ -96,8 +108,10 @@ export function Visionneuse({photos,index,onIndex,onFermer}){
       onTouchStart={e=>{departX.current=e.touches.length===1?e.touches[0].clientX:null;}}
       onTouchEnd={e=>{const d=departX.current===null?0:e.changedTouches[0].clientX-departX.current;departX.current=null;if(Math.abs(d)>60)aller(d<0?1:-1);}}
       style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.96)",zIndex:1000,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"66px 8px 16px",boxSizing:"border-box"}}>
-      <img src={p.url} alt={p.categorie_nom||""} onClick={e=>e.stopPropagation()} style={{maxWidth:"100%",maxHeight:"calc(100% - 34px)",minHeight:0,objectFit:"contain",borderRadius:8}}/>
+      <img src={p.url} alt={p.categorie_nom||""} onClick={e=>e.stopPropagation()} style={{maxWidth:"100%",maxHeight:"calc(100% - "+(L?"110px":"34px")+")",minHeight:0,objectFit:"contain",borderRadius:8}}/>
       <p style={{color:"#fff",margin:"10px 0 0",fontSize:13,textAlign:"center"}}>{p.categorie_nom||p.nom_fichier||"Photo"}{n>1?" · "+(i+1)+" / "+n:""}</p>
+      {L&&L.de(p)&&<p style={{color:"#fff",margin:"4px 0 0",fontSize:15,textAlign:"center",whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxWidth:700,maxHeight:"20vh",overflowY:"auto"}}>💬 {L.de(p)}</p>}
+      {L&&!lecture&&<button type="button" onClick={e=>{e.stopPropagation();L.demander(p,true);}} style={{marginTop:8,minHeight:40,padding:"8px 14px",borderRadius:8,border:"1.5px solid rgba(255,255,255,0.8)",background:"rgba(0,0,0,0.6)",color:"#fff",fontSize:13,fontWeight:600,cursor:"pointer"}}>{L.de(p)?"✏️ Modifier le commentaire":"💬 Ajouter un commentaire"}</button>}
       {rond("Fermer la photo","✕",onFermer,{top:"calc(env(safe-area-inset-top, 0px) + 10px)",right:10})}
       {n>1&&rond("Photo précédente","‹",()=>aller(-1),{left:8,top:"50%",marginTop:-23})}
       {n>1&&rond("Photo suivante","›",()=>aller(1),{right:8,top:"50%",marginTop:-23})}

@@ -213,12 +213,12 @@ export async function genRapportLivretDocx(v, data, photos) {
       })));
     } else if (b.t === "img") {
       const im = img(b.url);
-      if (im) corps.push(imageLigne(im, b.w, b.h, { centre: b.centre }));
+      if (im) corps.push(imageLigne(im, b.w, b.h, { centre: b.centre, legende: b.legende, keepNext: !!b.legende }), ...(b.legende ? [legende(b.legende)] : []));
     } else if (b.t === "rang") {
       if (b.items.some((it) => img(it.url))) corps.push(rangImages(b, img), new Paragraph({ spacing: { after: 80 }, children: [] }));
     } else if (b.t === "capture") {
       const im = img(b.url);
-      if (im) corps.push(imageLigne(im, 16.6, b.h, {}));
+      if (im) corps.push(imageLigne(im, 16.6, b.h, { legende: b.legende, keepNext: !!b.legende }), ...(b.legende ? [legende(b.legende)] : []));
     } else if (b.t === "table") {
       corps.push(tableau(b), new Paragraph({ spacing: { after: 120 }, children: [] }));
     }

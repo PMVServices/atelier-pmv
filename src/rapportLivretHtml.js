@@ -109,8 +109,8 @@ export function genRapportLivretHtml(M,images,dims,opts){
     else if(b.t==="h2")page+="<h2"+(b.leger?" class='leger'":"")+">"+esc(b.txt)+"</h2>";
     else if(b.t==="para")page+="<p class='"+(b.grand?"grand":"")+kn+"'"+(b.espace?" style='margin-top:16px'":"")+">"+parts(b.parts)+"</p>";
     else if(b.t==="lignes")page+="<div class='lignes"+(b.apres?" apres":"")+(b.espace?" espace":"")+kn+"'>"+b.lignes.map(function(l){return "<div class='l'>"+parts(l)+"</div>";}).join("")+"</div>";
-    else if(b.t==="img")page+=fig(b.url,"max-width:"+b.w+"cm;max-height:"+b.h+"cm;");
-    else if(b.t==="capture")page+="<figure><img src='"+src(b.url)+"' style='max-height:"+b.h+"cm;' crossorigin='anonymous'/></figure>";
+    else if(b.t==="img")page+=fig(b.url,"max-width:"+b.w+"cm;max-height:"+b.h+"cm;",b.legende);
+    else if(b.t==="capture")page+="<figure><img src='"+src(b.url)+"' style='max-height:"+b.h+"cm;' crossorigin='anonymous'/>"+(b.legende?"<figcaption>"+esc(b.legende)+"</figcaption>":"")+"</figure>";
     else if(b.t==="rang"){
       // même hauteur pour toutes les photos de la ligne, largeurs proportionnelles, sur une seule ligne (dimensionsRang) ; sans les dimensions des images : répartition souple
       var connues=b.items.every(function(it){return dims[it.url]&&dims[it.url].w&&dims[it.url].h;});

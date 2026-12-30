@@ -33,7 +33,7 @@ test("la fiche remplit le rapport : chapitres, photos et capture ADX", () => {
   ["Moteur : MarqueM 7.5 kW 1500 tr/mn", "Turbine : diamètre 400 mm, 12 aubes", "Balourd constaté : important", "Après nettoyage, isolement à la masse : 900 GΩ", "Mesure ADX avec variateur : PASS (200 GΩ)",
     "Poulie ventilateur : diamètre 200 mm", "Courroies : état Usées, changées", "La portée de l'arbre du ventilateur est de 40 mm", "Équilibrage de la roue réalisé"].forEach((s) => expect(t).toContain(s));
   expect(t).not.toContain("Hélice");
-  // les notes internes de la fiche ne sortent que par le texte relu dans la page du rapport
+  // sans les champs de la fiche (_meta.etapesDe, voir rapportNotes.test.js), aucune note n'est reprise d'office
   expect(t).not.toContain("note interne");
 });
 
