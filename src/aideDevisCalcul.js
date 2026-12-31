@@ -9,6 +9,7 @@ import {echeanceDe} from "./delai";
 import {valeursSansMoteur} from "./demandesFiche";
 import {avecCles} from "./suiviPieces";
 import {champVisiblePdf} from "./pdfUtils";
+import {autresNumeros} from "./heuresChantier";
 
 const txt = (x) => String(x == null ? "" : x).trim();
 const rempli = (x) => txt(x) !== "";
@@ -37,6 +38,8 @@ export function texteHeures(h) {
 }
 // evenements : [{id, agendaId, agenda, titre, description, debut, fin, journee}] ; hors : agendas décochés.
 // Un agenda = un technicien. Deux personnes pendant 2 h = 4 h. Ne sont pas comptés : à venir, journée entière, plus de 12 h.
+// Un événement qui porte plusieurs numéros partage son temps à parts égales entre eux, comme le Google Sheets (demande du 31/12/2026) :
+// « duree » est la durée de l'événement, « heures » la part de ce DE.
 export function compterTemps(evenements, {de, maintenant = new Date(), hors = []} = {}) {
   const motif = motifDE(de), vus = new Set(), lignes = [];
   if (termesDE(de).length) (evenements || []).forEach((e) => {
@@ -45,7 +48,8 @@ export function compterTemps(evenements, {de, maintenant = new Date(), hors = []
     vus.add(cle);
     const h = e.journee ? 0 : (new Date(e.fin) - new Date(e.debut)) / 3600000;
     const etat = e.journee ? "journee" : h > MAX_HEURES ? "long" : new Date(e.fin) > maintenant ? "prevu" : "compte";
-    lignes.push({...e, heures: h > 0 ? h : 0, etat});
+    const autresDE = autresNumeros(e, de), duree = h > 0 ? h : 0;
+    lignes.push({...e, duree, autresDE, heures: duree / (1 + autresDE.length), etat});
   });
   lignes.sort((a, b) => txt(a.debut).localeCompare(txt(b.debut)) || txt(a.agenda).localeCompare(txt(b.agenda), "fr"));
   const parId = new Map();

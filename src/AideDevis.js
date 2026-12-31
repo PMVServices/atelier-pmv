@@ -174,7 +174,7 @@ export default function AideDevis({fiche, charger, modele, detecter, onFermer}) 
                           {detail && temps.lignes.map((l) => <div key={l.agendaId + l.id} style={{...SUITE, fontSize: 15, color: l.etat !== "compte" || l.hors ? GRIS : "inherit"}}>
                             <b>{quandEvenement(l)}</b> · {l.agenda}
                             <div>{l.titre}</div>
-                            <div style={PETIT}>{[l.journee ? "" : texteHeures(l.heures), LIB_ETAT[l.etat]].filter(Boolean).join(" · ")}</div>
+                            <div style={PETIT}>{[l.journee ? "" : texteHeures(l.heures), l.autresDE.length ? (l.journee ? "aussi " : texteHeures(l.duree) + " partagées avec ") + l.autresDE.join(", ") : "", LIB_ETAT[l.etat]].filter(Boolean).join(" · ")}</div>
                           </div>)}
                         </>}
                 {temps && temps.agendasNonLus > 0 && <div style={{fontSize: 15, color: ORANGE, marginTop: 8}}>⚠ {temps.agendasNonLus} agenda(s) n'ont pas pu être lus : le total peut être incomplet.</div>}

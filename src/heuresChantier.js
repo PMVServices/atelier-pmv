@@ -1,5 +1,8 @@
 // Onglet « ⏱ Heures » (demande du 30/12/2026) : ce qui sert à la page « Heures par chantier » en plus du calcul de l'aide au devis
-// (compterTemps dans aideDevisCalcul.js, inchangé). Testé dans heuresChantier.test.js ; l'écran est PageHeures.js.
+// (compterTemps dans aideDevisCalcul.js, qui se sert d'autresNumeros pour partager le temps). Testé dans heuresChantier.test.js ; l'écran est PageHeures.js.
+
+// « Graphite » dans Google Agenda, le gris anthracite (n° de couleur d'un événement)
+export const COULEUR_GRIS = "8";
 
 // « 7544 », « de 7544 », « dv-0040 » -> « DE7544 » / « DV0040 » ; sans préfixe saisi : DE
 export function numeroSaisi(texte) {
@@ -8,19 +11,35 @@ export function numeroSaisi(texte) {
   return m ? (m[1] || "DE").toUpperCase() + m[2] : s.toUpperCase();
 }
 
-// Les autres N° portés par un événement (« DE7544 DE7545 », « DE7544/7545 ») : son temps est compté en entier à chacun, il faut le voir.
-// « de 1500 tr/min » n'est pas un numéro : en minuscules, il faut qu'il soit collé aux chiffres.
-const NUMEROS = /\b(?:(DE|DV)\s*-?\s*|(de|dv|De|Dv)-?)(\d{3,6})((?:\s*[/+&,]\s*\d{3,6}(?!\d))*)/g;
+// Les autres N° portés par un événement, titre et description (« DE7544 DE7545 », « DE7544/7545 ») : son temps est partagé entre tous les numéros.
+// Comme une erreur fausserait le total, ne sont pas pris pour des numéros : « de 1500 tr/min » (en minuscules il faut que ce soit collé aux chiffres),
+// « MOTEUR DE 1500 TR » ou « DE 400 V » (espace puis unité) et, après une virgule, un nombre suivi d'une unité ou qui n'a pas autant de chiffres.
+const NUMEROS = /\b(?:(DE|DV)(\s*-?\s*)|(de|dv|De|Dv)-?)(\d{3,6})(?!\d)((?:(?:\s*[/+&,]\s*|\s+et\s+)\d{3,6}(?!\d))*)/g;
+const UNITE = /^\s*(?:tr|trs|tpm|rpm|kw|kva|kv|w|v|volts?|hz|mm|cm|kg|bars?|cv|litres?)(?![A-Za-zÀ-ÿ0-9])/i;
 export function autresNumeros(evenement, de) {
   const texte = String((evenement && evenement.titre) || "") + "\n" + String((evenement && evenement.description) || "");
   const cherche = numeroSaisi(de), out = [];
+  const garder = (x) => { if (x !== cherche && !out.includes(x)) out.push(x); };
   let m;
   NUMEROS.lastIndex = 0;
   while ((m = NUMEROS.exec(texte))) {
-    const prefixe = (m[1] || m[2]).toUpperCase();
-    [m[3], ...(m[4].match(/\d+/g) || [])].forEach((n) => { const x = prefixe + n; if (x !== cherche && !out.includes(x)) out.push(x); });
+    const [tout, maj, separateur, min, premier, suite] = m;
+    const prefixe = (maj || min).toUpperCase();
+    let fin = m.index + tout.length - suite.length; // juste après le premier nombre
+    if (/\s/.test(separateur || "") && UNITE.test(texte.slice(fin))) continue;
+    garder(prefixe + premier);
+    (suite.match(/\D+\d+/g) || []).forEach((bout) => {
+      fin += bout.length;
+      const n = bout.replace(/\D/g, "");
+      if (n.length === premier.length && !UNITE.test(texte.slice(fin))) garder(prefixe + n);
+    });
   }
   return out;
+}
+
+// les événements que le bouton « gris anthracite » doit colorer : ceux qui sont passés, d'un agenda coché, pas déjà gris
+export function aPasserEnGris(lignes, maintenant = new Date()) {
+  return (lignes || []).filter((l) => !l.hors && l.couleur !== COULEUR_GRIS && new Date(l.fin) <= maintenant);
 }
 
 // événements déjà triés (compterTemps) regroupés par jour, comme dans Google Agenda ; les dates arrivent en heure de Paris

@@ -121,6 +121,9 @@ export async function supprimerEvenement(calId, eventId) {
   catch (e) { if (e.statut !== 404 && e.statut !== 410) throw e; }
 }
 
+// onglet « Heures » (demande du 31/12/2026) : changer la seule couleur d'un événement ; rien d'autre n'est envoyé, personne n'est prévenu
+export const colorerEvenement = (calId, eventId, couleur) => appeler("PATCH", "/calendars/" + encodeURIComponent(calId) + "/events/" + encodeURIComponent(eventId), { colorId: couleur });
+
 // ── recherche d'un N° de DE (fiche d'aide au devis, demande du 28/12/2026) : lecture seule ──
 // Tous les agendas visibles avec le compte connecté (un par technicien), même partagés en lecture ; l'autorisation est la même que pour « Programmer ».
 async function toutesLesPages(chemin) {
@@ -150,7 +153,8 @@ export async function chercherEvenements(termes) {
           if (!g || g.status === "cancelled") return;
           const s = g.start || {}, e = g.end || {};
           evenements.push({id: g.id, agendaId: c.id, agenda: c.summaryOverride || c.summary || c.id, titre: g.summary || "", description: g.description || "",
-            debut: s.dateTime || s.date || "", fin: e.dateTime || e.date || "", journee: !s.dateTime});
+            debut: s.dateTime || s.date || "", fin: e.dateTime || e.date || "", journee: !s.dateTime,
+            couleur: g.colorId || "", modifiable: c.accessRole === "writer" || c.accessRole === "owner"});
         });
       } catch (err) {
         if (err.statut === 401) throw err;

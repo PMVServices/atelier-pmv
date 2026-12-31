@@ -1,13 +1,13 @@
 // Onglet « ⏱ Heures » (demande du 30/12/2026) : on tape un N° de DE et on lit le total d'heures, les heures par technicien et les événements de Google Agenda, jour par jour.
-// Administrateur et commercial. Lecture seule : rien n'est écrit dans la base ni dans Google. Même recherche et même calcul que l'« Aide au devis » (chercherEvenements, compterTemps),
-// et mêmes agendas décochés : les deux écrans donnent le même total.
+// Administrateur et commercial. Rien n'est écrit dans la base ; seule écriture dans Google : le bouton « gris anthracite », qui change la couleur des événements (31/12/2026).
+// Même recherche et même calcul que l'« Aide au devis » (chercherEvenements, compterTemps), et mêmes agendas décochés : les deux écrans donnent le même total.
 import React, {useState, useEffect, useRef} from "react";
-import {estConnecte, connecter, lireClientId, chercherEvenements} from "./googleAgenda";
+import {estConnecte, connecter, lireClientId, chercherEvenements, colorerEvenement} from "./googleAgenda";
 import {compterTemps, termesDE, texteHeures, LIB_ETAT} from "./aideDevisCalcul";
 import {CLE_HORS, lireHors} from "./AideDevis";
-import {numeroSaisi, autresNumeros, parJour, libJour, horaire} from "./heuresChantier";
+import {numeroSaisi, aPasserEnGris, COULEUR_GRIS, parJour, libJour, horaire} from "./heuresChantier";
 
-const BLEU = "#1B4F8A", GRIS = "#5B6472", ROUGE = "#B42318", ORANGE = "#B45309";
+const BLEU = "#1B4F8A", GRIS = "#5B6472", ROUGE = "#B42318", ORANGE = "#B45309", ANTHRACITE = "#616161";
 const CARTE = {background: "#fff", border: "1px solid #E2E6EA", borderRadius: 12, padding: "14px 16px", marginBottom: 12};
 const TITRE = {margin: "0 0 8px", fontSize: 14, fontWeight: 800, color: BLEU, textTransform: "uppercase", letterSpacing: .4};
 
@@ -19,6 +19,8 @@ export default function PageHeures() {
   const [recherche, setRecherche] = useState(false);
   const [erreur, setErreur] = useState("");
   const [hors, setHors] = useState(lireHors);
+  const [coloration, setColoration] = useState(false);
+  const [bilan, setBilan] = useState(null);         // après le passage en gris : {faits, rates, erreur}
   const vivant = useRef(true);
 
   useEffect(() => {
@@ -32,7 +34,7 @@ export default function PageHeures() {
     if (recherche) return;
     const de = numeroSaisi(saisie);
     if (!termesDE(de).length) { setErreur("Tapez un numéro de DE (ex. DE7544)."); return; }
-    setSaisie(de); setErreur(""); setRecherche(true); setResultat(null);
+    setSaisie(de); setErreur(""); setRecherche(true); setResultat(null); setBilan(null);
     try {
       // la fenêtre de connexion Google ne s'ouvre que depuis un clic : elle est demandée avant toute autre chose
       if (!estConnecte()) { await connecter(clientId); if (vivant.current) setConnecte(true); }
@@ -50,8 +52,36 @@ export default function PageHeures() {
   }
 
   const temps = resultat ? compterTemps(resultat.evenements, {de: resultat.de, hors}) : null;
-  const partages = temps ? temps.lignes.filter((l) => autresNumeros(l, resultat.de).length).length : 0;
-  const pret = !!clientId && !recherche;
+  const partages = temps ? temps.lignes.filter((l) => l.autresDE.length).length : 0;
+  const aColorer = temps ? aPasserEnGris(temps.lignes) : [];
+  const colorables = aColorer.filter((l) => l.modifiable);
+  const bloques = aColorer.length - colorables.length;
+  const dejaGris = !!temps && !aColorer.length && temps.lignes.some((l) => !l.hors && l.couleur === COULEUR_GRIS);
+  const pret = !!clientId && !recherche && !coloration;
+
+  // seule écriture dans Google Agenda : la couleur des événements passés de la liste, après confirmation
+  async function passerEnGris() {
+    if (coloration || !colorables.length) return;
+    setColoration(true); setBilan(null);
+    const faits = new Set();
+    let rates = 0, message = "";
+    try {
+      if (!estConnecte()) { await connecter(clientId); if (vivant.current) setConnecte(true); }
+      const n = colorables.length;
+      if (!window.confirm("Passer " + n + (n > 1 ? " événements" : " événement") + " de " + resultat.de + " en gris anthracite dans Google Agenda ?\n\nLa couleur actuelle sera remplacée.")) {
+        setColoration(false);
+        return;
+      }
+      for (const l of colorables) {
+        try { await colorerEvenement(l.agendaId, l.id, COULEUR_GRIS); faits.add(l.agendaId + "|" + l.id); }
+        catch (err) { if (err.statut === 401) throw err; rates++; }
+      }
+    } catch (err) { message = err.message; }
+    if (!vivant.current) return;
+    setResultat((r) => r && {...r, evenements: r.evenements.map((x) => (faits.has(x.agendaId + "|" + x.id) ? {...x, couleur: COULEUR_GRIS} : x))});
+    setBilan({faits: faits.size, rates, erreur: message});
+    setConnecte(estConnecte()); setColoration(false);
+  }
 
   return (<div style={{maxWidth: "var(--lp,900px)", margin: "0 auto", padding: "20px 16px", overflowWrap: "anywhere"}}>
     <h2 style={{fontSize: 20, fontWeight: 700, margin: "0 0 12px"}}>⏱ Heures par chantier</h2>
@@ -87,16 +117,26 @@ export default function PageHeures() {
           </section>
           <section style={{...CARTE, flex: "3 1 420px", maxWidth: "100%", minWidth: 0, boxSizing: "border-box"}}>
             <h3 style={TITRE}>Événements ({temps.lignes.length})</h3>
-            {partages > 0 && <div style={{fontSize: 14, color: ORANGE, marginBottom: 6}}>⚠ {partages > 1 ? partages + " événements portent" : "1 événement porte"} aussi un autre numéro : le temps est compté en entier ici.</div>}
+            {colorables.length > 0 && <button type="button" onClick={passerEnGris} disabled={coloration}
+              style={{background: ANTHRACITE, color: "#fff", border: "none", borderRadius: 8, padding: "8px 16px", minHeight: 44, maxWidth: "100%", marginBottom: 8, fontSize: 15, fontWeight: 700, cursor: coloration ? "default" : "pointer", opacity: coloration ? .6 : 1}}>
+              {coloration ? "⏳ Changement de couleur…" : "🎨 Passer en gris anthracite (" + colorables.length + ")"}
+            </button>}
+            {dejaGris && <div style={{fontSize: 14, color: ANTHRACITE, fontWeight: 700, marginBottom: 6}}>✓ Événements passés déjà en gris anthracite.</div>}
+            {bloques > 0 && <div style={{fontSize: 14, color: GRIS, marginBottom: 6}}>{bloques} événement(s) dans un agenda en lecture seule : couleur non modifiable avec ce compte Google.</div>}
+            {bilan && <div role="status" style={{fontSize: 14, marginBottom: 6, color: bilan.rates || bilan.erreur ? ROUGE : ANTHRACITE}}>
+              {(bilan.faits > 0 || !bilan.erreur) && bilan.faits + " événement(s) passé(s) en gris."}{bilan.rates > 0 && " " + bilan.rates + " refusé(s) par Google."}{bilan.erreur && " " + bilan.erreur}
+            </div>}
+            {partages > 0 && <div style={{fontSize: 14, color: ORANGE, marginBottom: 6}}>⚠ {partages > 1 ? partages + " événements portent aussi un autre numéro : leur temps est divisé" : "1 événement porte aussi un autre numéro : son temps est divisé"} entre les numéros.</div>}
             {parJour(temps.lignes).map((j) => <div key={j.jour} style={{borderTop: "1px solid #DDE2E8", paddingTop: 8, marginTop: 8}}>
               <div style={{fontSize: 15, fontWeight: 800, marginBottom: 2}}>{libJour(j.jour)}</div>
               {j.lignes.map((l) => {
-                const autres = autresNumeros(l, resultat.de);
+                const autres = l.autresDE;
                 const compte = l.etat === "compte" && !l.hors;
-                return (<div key={l.agendaId + l.id} style={{display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "0 12px", padding: "5px 0", fontSize: 15, color: compte ? "inherit" : GRIS}}>
+                const gris = l.couleur === COULEUR_GRIS;
+                return (<div key={l.agendaId + l.id} style={{display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "0 12px", padding: "5px 0 5px 8px", borderLeft: "4px solid " + (gris ? ANTHRACITE : "transparent"), fontSize: 15, color: compte ? "inherit" : GRIS}} title={gris ? "En gris anthracite dans Google Agenda" : undefined}>
                   <span style={{minWidth: 105, whiteSpace: "nowrap", fontWeight: 600}}>{horaire(l)}</span>
                   <span style={{flex: "1 1 200px", minWidth: 0}}>{l.titre || "(sans titre)"}
-                    {autres.length > 0 && <span style={{display: "block", fontSize: 13, color: ORANGE}}>porte aussi {autres.join(", ")}</span>}
+                    {autres.length > 0 && <span style={{display: "block", fontSize: 13, color: ORANGE}}>{l.journee ? "porte aussi " : texteHeures(l.duree) + " partagées avec "}{autres.join(", ")}</span>}
                   </span>
                   <span style={{fontWeight: 700, color: compte ? BLEU : GRIS}}>{l.agenda}</span>
                   <span style={{minWidth: 62, textAlign: "right", whiteSpace: "nowrap"}}>{l.journee ? "—" : texteHeures(l.heures)}</span>
